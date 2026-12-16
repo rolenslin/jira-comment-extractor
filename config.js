@@ -11,5 +11,5 @@ window.JIRA_TOOL_CONFIG = {
   //   "https://jira-proxy.your-name.workers.dev"
   // Empty = use jira-bridge.py on this computer (http://127.0.0.1:8000).
   // Each person can also just paste the address into the page once.
-  bridgeUrl: ""
+  bridgeUrl: "https://jira-proxy.rolens-lin.workers.dev/"
 };
