@@ -3,11 +3,11 @@
 放到 GitHub Pages 後，用 `https://<帳號>.github.io/<repo>/` 直接開啟，**不需要在本機架伺服器**，
 Google 登入與 Google Drive 同步即可使用。
 
-| 功能 | 在 GitHub Pages 上 | 需要本機 bridge？ |
+| 功能 | 在 GitHub Pages 上 | 需要本機程式？ |
 |---|---|---|
 | Integrate（Step 1–3）、Local File Sync | 可用 | 否 |
 | **Google Drive 同步**（含 Google Sheets） | 可用 | **否** |
-| Fetch from Jira / Push Updates to Jira | 可用 | 是（Jira 擋瀏覽器直連） |
+| Fetch from Jira / Push Updates to Jira | 可用 | 不需要本機；需一個免費 Cloudflare Worker 代理（見第三節） |
 
 資料只在瀏覽器內處理；Google 權杖與 Jira token 都不會上傳到 GitHub。
 
@@ -37,19 +37,30 @@ Google 登入與 Google Drive 同步即可使用。
 使用：Cloud Sync → Sign in with Google → 貼上 Drive／Google Sheets 連結 → Fetch & Sync。
 （頁面的 Setup 精靈會顯示並複製要貼的 origin。）
 
-## 三、Jira 功能（可選）
+## 三、Jira 功能：免本機，用 Cloudflare Worker 當代理（一次性，約 3 分鐘）
 
-Jira Cloud 不接受網頁直接呼叫，需在**自己的電腦**跑 bridge：
+Jira Cloud 不接受網頁直接呼叫（沒有 CORS，Atlassian 官方也確認），所以 Jira 功能一定要經過一個小代理。
+把代理放在雲端的免費 Cloudflare Worker，之後只用 GitHub Pages 就能做所有事，不必在本機開任何東西。
 
-1. 把 repo 下載（或 clone）到本機。
-2. 雙擊 `start-server-windows.bat`（Mac 用 `start-server-mac.command`）。視窗保持開啟。
-3. 回到 GitHub Pages 頁面使用 Jira 功能；頁面會自動連到 `http://127.0.0.1:8000`。
+1. 註冊／登入 [Cloudflare](https://dash.cloudflare.com/)（免費方案即可，不需信用卡）。
+2. **Workers & Pages → Create → Create Worker** → 取名（例如 `jira-proxy`）→ Deploy。
+3. 點 **Edit code**，刪掉預設程式，貼上 `worker/jira-proxy-worker.js` 的全部內容 → **Deploy**。
+4. 複製 Worker 網址（`https://jira-proxy.<你的名稱>.workers.dev`）。
+5. 打開 GitHub Pages 頁面，Jira 區塊紅色提示框裡貼上網址 → **Save & check**，提示消失即完成
+   （會記在瀏覽器；想讓全組免貼，把網址寫進 `config.js` 的 `bridgeUrl` 後 commit）。
 
-- Chrome／Edge 可能詢問是否允許此網站存取本機裝置的應用程式 → 選 **允許**。
-- 只想開 bridge 不開瀏覽器：`python3 jira-bridge.py --no-browser`。
-- 自訂網域：啟動前設定 `JIRA_BRIDGE_ORIGINS=https://你的網域`。
-- bridge 只接受 `*.github.io`、localhost 與上述白名單來源的請求。
-- 公司網路需要 proxy：見 `start-server-*` 內的 `HTTPS_PROXY` 說明。
+- 安全：Worker 只允許 `*.github.io` 來源、只轉發到 `*.atlassian.net` / `*.jira.com` 的 `/rest/...`，
+  不儲存也不記錄任何內容；Jira email 與 token 只在記憶體中組成 Authorization 標頭。
+  Worker 在你自己的 Cloudflare 帳號下，資料不會經過第三方。
+  若公司政策不允許資料經過 Cloudflare，請改用下面的本機 bridge。
+- 自訂網域：Worker → Settings → Variables 新增 `ALLOWED_ORIGINS=https://你的網域`。
+- 免費額度每天 10 萬次請求，遠超過使用量。
+
+### 備用：本機 bridge
+
+不想用 Cloudflare 時，下載 repo 後雙擊 `start-server-windows.bat`（Mac 用 `.command`），
+頁面的代理欄位留空即可自動連 `http://127.0.0.1:8000`。瀏覽器若詢問是否允許存取本機裝置，選「允許」。
+（`python3 jira-bridge.py --no-browser` 可不自動開瀏覽器；自訂網域用 `JIRA_BRIDGE_ORIGINS`。）
 
 ## 四、更新版本
 
@@ -61,6 +72,7 @@ Jira Cloud 不接受網頁直接呼叫，需在**自己的電腦**跑 bridge：
 |---|---|
 | `index.html` | 主程式（GitHub Pages 入口） |
 | `config.js` | 選填：預設 Google Client ID／bridge 位址 |
-| `jira-bridge.py`、`start-server-*` | 本機 bridge（Jira 功能；也可本機離線使用整個工具） |
+| `worker/jira-proxy-worker.js` | Jira 代理（貼到 Cloudflare Worker） |
+| `jira-bridge.py`、`start-server-*` | 備用：本機 bridge（也可本機離線使用整個工具） |
 | `RUNBOOK.md` | 詳細操作與疑難排解（本機模式） |
 | `Jira_Issue_List_example.xlsx` | 範例檔 |

@@ -7,6 +7,9 @@ window.JIRA_TOOL_CONFIG = {
   //   "123456789-abcdefg.apps.googleusercontent.com"
   googleClientId: "",
 
-  // Where jira-bridge.py runs (only the Jira features need it).
-  bridgeUrl: "http://127.0.0.1:8000"
+  // Jira proxy for the Jira features: your Cloudflare Worker address, e.g.
+  //   "https://jira-proxy.your-name.workers.dev"
+  // Empty = use jira-bridge.py on this computer (http://127.0.0.1:8000).
+  // Each person can also just paste the address into the page once.
+  bridgeUrl: ""
 };

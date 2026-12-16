@@ -593,7 +593,7 @@
                   Remember the token in this browser (skip re-pasting it next time)
                 </label>
                 <p style="font-size:11px;color:var(--jira-text-muted);margin-top:5px;">
-                  The token goes only to the bridge running on your own machine, which forwards it to Jira. Leave the
+                  The token goes only to your own proxy (a Cloudflare Worker you deploy, or the bridge on your machine), which forwards it to Jira. Leave the
                   box unticked and it is kept for this browser session only.
                 </p>
 
@@ -1930,6 +1930,23 @@ function bridgeBase() {
   if (!u && window.JIRA_TOOL_CONFIG && window.JIRA_TOOL_CONFIG.bridgeUrl) u = window.JIRA_TOOL_CONFIG.bridgeUrl;
   return String(u || 'http://127.0.0.1:8000').replace(/\/+$/, '');
 }
+function usingCloudProxy() {
+  const b = bridgeBase();
+  return !!b && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(b);
+}
+function saveBridgeUrl() {
+  const el = document.getElementById('bridgeUrlInput');
+  let v = ((el && el.value) || '').trim().replace(/\/+$/, '');
+  if (v && !/^https:\/\/[^\s/]+$/i.test(v) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(v)) {
+    showError('Enter the Worker address as https://your-worker.your-name.workers.dev (no path).');
+    return;
+  }
+  try {
+    if (v) localStorage.setItem(BRIDGE_URL_KEY, v); else localStorage.removeItem(BRIDGE_URL_KEY);
+  } catch (e) { /* storage disabled */ }
+  clearMessages();
+  checkJiraBridge();
+}
 function bridgeWarningHtml() {
   if (isLocalHost()) {
     return '<strong>The local bridge is not running.</strong> Jira blocks direct browser calls, so this page ' +
@@ -1937,11 +1954,16 @@ function bridgeWarningHtml() {
       '<strong>start-server-windows.bat</strong> (or <strong>start-server-mac.command</strong>), and use the ' +
       '<code>http://localhost:8000</code> page it opens.';
   }
-  return '<strong>The local bridge is not running.</strong> Jira blocks calls made straight from a web page, so the ' +
-    'Jira features need <code>jira-bridge.py</code> running on <em>your</em> computer ' +
-    '(double-click <strong>start-server-windows.bat</strong> or <strong>start-server-mac.command</strong> from the ' +
-    'downloaded repo), then click Connect again. Google Drive sync does <u>not</u> need it. ' +
-    'If your browser asks to allow this site to reach apps on your device, choose Allow.';
+  const cur = escapeHtml(usingCloudProxy() ? bridgeBase() : '');
+  return '<strong>' + (usingCloudProxy() ? 'The Jira proxy could not be reached.' : 'Jira needs a small proxy.') + '</strong> ' +
+    'Jira Cloud blocks calls made straight from a web page, so the Jira features go through your own free ' +
+    'Cloudflare Worker (setup is in the README, about 3 minutes, one time). Paste its address here:' +
+    '<span style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">' +
+    '<input type="text" id="bridgeUrlInput" value="' + cur + '" placeholder="https://jira-proxy.your-name.workers.dev" ' +
+    'style="flex:1;min-width:240px;padding:7px 10px;border:1px solid var(--jira-border);border-radius:6px;font:inherit;">' +
+    '<button type="button" onclick="saveBridgeUrl()" class="btn btn-primary" style="padding:7px 14px;">Save &amp; check</button></span>' +
+    '<span style="display:block;margin-top:6px;font-size:12px;">Google Drive sync does <u>not</u> need this. ' +
+    'Prefer running it on your own computer instead? Start <code>jira-bridge.py</code> and clear this box.</span>';
 }
 
 // The bridge has to be running: Jira Cloud refuses browser calls from other origins
@@ -1974,7 +1996,7 @@ async function jiraCall(path, { method = 'GET', body = null } = {}) {
       })
     });
   } catch (e) {
-    throw new Error('Could not reach the local bridge (' + (bridgeBase() || location.origin) + '). Start jira-bridge.py with the start-server script.');
+    throw new Error('Could not reach the Jira proxy (' + (bridgeBase() || location.origin) + '). Check the proxy address, or start jira-bridge.py.');
   }
   if (!res.ok) throw new Error(`The local bridge returned HTTP ${res.status}.`);
   const env = await res.json();
@@ -1998,7 +2020,7 @@ async function connectToJira() {
   if (!email) { showError('Enter the email address of your Atlassian account.'); return; }
   if (!token) { showError('Paste an API token — use the "Get API token" button to create one.'); return; }
   if (!(await checkJiraBridge())) {
-    showError('The local bridge is not running, so Jira cannot be reached. Start jira-bridge.py with the start-server script (Google Drive sync does not need it).');
+    showError('The Jira proxy is not reachable, so Jira cannot be contacted. Paste your Cloudflare Worker address in the box above (Google Drive sync does not need it).');
     return;
   }
 
