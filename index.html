@@ -663,9 +663,10 @@
                 <span>
                   <strong>Google cannot be used from here.</strong> This page was opened directly from
                   <code>file://</code>, and Google rejects sign-in from that address
-                  (<code>Error 400: invalid_request, origin=file://</code>). Close this tab, double-click
+                  (<code>Error 400: invalid_request, origin=file://</code>). Close this tab and open the
+                  hosted (<code>https://…github.io</code>) address of this tool, or double-click
                   <strong>start-server-windows.bat</strong> (or <strong>start-server-mac.command</strong>) in
-                  this folder, and use the <code>http://localhost:8000</code> page it opens for you.
+                  this folder and use the <code>http://localhost:8000</code> page it opens for you.
                   Local File Sync still works fine from here.
                 </span>
               </div>
@@ -694,7 +695,7 @@
                   <div class="alert alert-success" style="margin:0 0 12px;">
                     <i data-lucide="check-circle-2"></i>
                     <span>
-                      Copied to your clipboard — add <strong>both</strong> of these to
+                      Copied to your clipboard — add <strong id="gdOriginCount">both</strong> of these to
                       <em>Authorized JavaScript origins</em> in the Google tab that just opened:
                       <span id="gdOriginEcho" style="display:block;margin-top:4px;font-weight:700;"></span>
                     </span>
@@ -703,7 +704,7 @@
                     <li>Enable the <strong>Google Drive API</strong> for your project
                       (<a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener" style="color:var(--jira-blue);font-weight:600;">open API library</a>).</li>
                     <li>Create Credentials → <strong>OAuth client ID</strong> → application type <strong>Web application</strong>.</li>
-                    <li>Under Authorized JavaScript origins, click Add URI <strong>twice</strong> and paste
+                    <li id="gdOriginHint">Under Authorized JavaScript origins, click Add URI <strong>twice</strong> and paste
                         one address per row — both are required, no trailing slash.</li>
                     <li>Copy the client ID it gives you and paste it below.</li>
                   </ol>
@@ -1071,6 +1072,7 @@
   <p>© 2026 Spreadsheet Mapper Pro • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
+<script src="config.js"></script>
 <script>
 // ====================================================
 // STATE
@@ -1913,14 +1915,46 @@ function setJiraStatus(text, state) {
   });
 }
 
+// ---- Where the local Jira bridge lives ----
+// Opened from the bridge itself (http://localhost): same origin, nothing to configure.
+// Hosted (e.g. GitHub Pages): the bridge runs on your own computer and the page calls it
+// cross-origin. Override with config.js (bridgeUrl) or localStorage 'jiraIntegrator.bridgeUrl'.
+const BRIDGE_URL_KEY = 'jiraIntegrator.bridgeUrl';
+function isLocalHost() {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+}
+function bridgeBase() {
+  if (isLocalHost()) return '';
+  let u = '';
+  try { u = localStorage.getItem(BRIDGE_URL_KEY) || ''; } catch (e) { /* ignore */ }
+  if (!u && window.JIRA_TOOL_CONFIG && window.JIRA_TOOL_CONFIG.bridgeUrl) u = window.JIRA_TOOL_CONFIG.bridgeUrl;
+  return String(u || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+}
+function bridgeWarningHtml() {
+  if (isLocalHost()) {
+    return '<strong>The local bridge is not running.</strong> Jira blocks direct browser calls, so this page ' +
+      'needs <code>jira-bridge.py</code> running alongside it. Close this tab, double-click ' +
+      '<strong>start-server-windows.bat</strong> (or <strong>start-server-mac.command</strong>), and use the ' +
+      '<code>http://localhost:8000</code> page it opens.';
+  }
+  return '<strong>The local bridge is not running.</strong> Jira blocks calls made straight from a web page, so the ' +
+    'Jira features need <code>jira-bridge.py</code> running on <em>your</em> computer ' +
+    '(double-click <strong>start-server-windows.bat</strong> or <strong>start-server-mac.command</strong> from the ' +
+    'downloaded repo), then click Connect again. Google Drive sync does <u>not</u> need it. ' +
+    'If your browser asks to allow this site to reach apps on your device, choose Allow.';
+}
+
 // The bridge has to be running: Jira Cloud refuses browser calls from other origins
 async function checkJiraBridge() {
   let ok = false;
   try {
-    const res = await fetch('/api/health', { cache: 'no-store' });
+    const res = await fetch(bridgeBase() + '/api/health', { cache: 'no-store' });
     ok = res.ok && (await res.json()).bridge === 'jira';
   } catch (e) { ok = false; }
-  document.getElementById('jiraBridgeWarning').style.display = ok ? 'none' : 'flex';
+  const bw = document.getElementById('jiraBridgeWarning');
+  const bws = bw.querySelector('span');
+  if (bws) bws.innerHTML = bridgeWarningHtml();
+  bw.style.display = ok ? 'none' : 'flex';
   if (typeof lucide !== 'undefined') lucide.createIcons();
   return ok;
 }
@@ -1929,7 +1963,7 @@ async function checkJiraBridge() {
 async function jiraCall(path, { method = 'GET', body = null } = {}) {
   let res;
   try {
-    res = await fetch('/api/jira', {
+    res = await fetch(bridgeBase() + '/api/jira', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1940,7 +1974,7 @@ async function jiraCall(path, { method = 'GET', body = null } = {}) {
       })
     });
   } catch (e) {
-    throw new Error('Could not reach the local bridge. Start the page with the start-server script.');
+    throw new Error('Could not reach the local bridge (' + (bridgeBase() || location.origin) + '). Start jira-bridge.py with the start-server script.');
   }
   if (!res.ok) throw new Error(`The local bridge returned HTTP ${res.status}.`);
   const env = await res.json();
@@ -1964,7 +1998,7 @@ async function connectToJira() {
   if (!email) { showError('Enter the email address of your Atlassian account.'); return; }
   if (!token) { showError('Paste an API token — use the "Get API token" button to create one.'); return; }
   if (!(await checkJiraBridge())) {
-    showError('The local bridge is not running, so Jira cannot be reached. Start the page with the start-server script.');
+    showError('The local bridge is not running, so Jira cannot be reached. Start jira-bridge.py with the start-server script (Google Drive sync does not need it).');
     return;
   }
 
@@ -2727,7 +2761,8 @@ function rememberDriveSettings() {
 function restoreDriveSettings() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem(GD_STORE_KEY) || '{}'); } catch (e) { /* ignore */ }
-  if (s.clientId) document.getElementById('gdClientId').value = s.clientId;
+  const cfgId = (window.JIRA_TOOL_CONFIG && window.JIRA_TOOL_CONFIG.googleClientId) || '';
+  if (s.clientId || cfgId) document.getElementById('gdClientId').value = s.clientId || cfgId;
   if (s.fileUrl)  document.getElementById('gdFileUrl').value  = s.fileUrl;
   document.getElementById('gdKeepBackup').checked = !!s.backup;
   // Reopen on whichever sync you used last, so there is nothing to switch back to
@@ -2755,6 +2790,18 @@ function refreshDrivePanel() {
 // One click: copy this page's address, open the Google page, reveal the checklist
 // The two entries Google needs: the bare host and the host with the port.
 // Google's own guidance is to register both for local testing.
+function renderOriginEcho() {
+  const entries = driveOriginEntries();
+  document.getElementById('gdOriginEcho').innerHTML =
+    entries.map(o => `<code>${escapeHtml(o)}</code>`).join('<br>');
+  const many = entries.length > 1;
+  const c = document.getElementById('gdOriginCount');
+  if (c) c.textContent = many ? 'both' : 'this address';
+  const hint = document.getElementById('gdOriginHint');
+  if (hint) hint.innerHTML = many
+    ? 'Under Authorized JavaScript origins, click Add URI <strong>twice</strong> and paste one address per row — both are required, no trailing slash.'
+    : 'Under Authorized JavaScript origins, click Add URI <strong>once</strong> and paste the address — origin only, no path and no trailing slash. Redirect URIs can stay empty.';
+}
 function driveOriginEntries() {
   const list = [location.origin];
   if (location.port) list.unshift(`${location.protocol}//${location.hostname}`);
@@ -2769,8 +2816,7 @@ function startDriveSetup() {
     return;
   }
   const entries = driveOriginEntries();
-  document.getElementById('gdOriginEcho').innerHTML =
-    entries.map(o => `<code>${escapeHtml(o)}</code>`).join('<br>');
+  renderOriginEcho();
   document.getElementById('gdSetupSteps').style.display = '';
   try {
     if (navigator.clipboard) navigator.clipboard.writeText(entries.join('\n'));
@@ -2784,8 +2830,7 @@ function startDriveSetup() {
 function reopenDriveSetup() {
   gdSetupForced = true;
   document.getElementById('gdSetupSteps').style.display = '';
-  document.getElementById('gdOriginEcho').innerHTML =
-    driveOriginEntries().map(o => `<code>${escapeHtml(o)}</code>`).join('<br>');
+  renderOriginEcho();
   refreshDrivePanel();
 }
 // Called when you leave the client ID field — collapses setup for good
