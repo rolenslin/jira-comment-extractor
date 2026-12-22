@@ -273,6 +273,7 @@
 
 
   /* soft chart style */
+  .trend-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(520px,1fr)); gap:20px; margin-bottom:24px; }
   .soft-card { border-radius: 16px !important; border: 1px solid #EEF0F3 !important; box-shadow: 0 2px 10px rgba(15,23,42,.05) !important; padding: 18px 20px !important; }
   .pie-head { display:flex; align-items:center; justify-content:center; gap:10px; margin-bottom:6px; }
   .pri-badge { padding:3px 16px; border-radius:999px; border:1px solid; font-weight:700; font-size:14px; }
@@ -1003,6 +1004,9 @@
       <!-- Inline Pie Charts -->
       <div class="chart-grid" id="inlinePieChartGrid"></div>
 
+      <!-- Inline weekly trend -->
+      <div class="trend-grid" id="inlineTrendGrid"></div>
+
       <!-- Inline Bar Chart -->
       <div class="table-card" style="margin-bottom:24px;padding:20px;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
@@ -1044,6 +1048,9 @@
 
     <!-- Pie Charts -->
     <div class="chart-grid" id="pieChartGrid"></div>
+
+    <!-- Weekly trend -->
+    <div class="trend-grid" id="trendGrid"></div>
 
     <!-- Bar Chart -->
     <div class="table-card" style="margin-bottom:24px;padding:20px;">
@@ -1156,6 +1163,7 @@ function showView(view) {
   } else {
     // back on the upload page: re-fit the preview charts, then bring the preview into view
     inlinePieCharts.forEach(c => c.resize());
+    inlineTrendCharts.forEach(c => c.resize());
     if (inlineBarChart) inlineBarChart.resize();
     const sec = document.getElementById('inlineDashboardSection');
     if (sec && sec.style.display !== 'none') sec.scrollIntoView({ behavior: 'auto', block: 'start' });
@@ -1938,7 +1946,7 @@ async function processSpreadsheet() {
         allStatuses.forEach(s => { row[s] = counts[s] || 0; });
         return row;
       });
-      dashboardData = { priorityStatus: priorityStatusData, labelStatus: labelEntries, tableData, allStatuses };
+      dashboardData = { priorityStatus: priorityStatusData, labelStatus: labelEntries, tableData, allStatuses, trend: dataSheet.trend || null };
 
       // Add "New Updated" tab to Excel
       addDashboardSheet(excelWb, dashboardData);
@@ -2372,6 +2380,114 @@ function buildBarChart(dd, canvasId, existingChart) {
   });
 }
 
+
+// ====================================================
+// WEEKLY TREND FROM JIRA HISTORY
+// ====================================================
+// For every issue: its status and priority at a past moment = the value after the last change before that
+// moment (or the value before the first change if the moment is earlier). Issues created later are skipped.
+const TREND_PRIOS = ['P0', 'P1', 'P2'];
+const TREND_STATUS_LABELS = ['Create', 'In Progress', 'Fix Proposed', 'Verification', 'Closed'];
+function buildJiraTrend(issues, changesByKey, nowMs, weeks = 10) {
+  const DAY = 86400000;
+  const per = issues.map(issue => {
+    const f = issue.fields || {};
+    const ch = (changesByKey.get(issue.key) || []).slice().sort((a, b) => a.t - b.t);
+    const track = (field, current) => {
+      const list = ch.filter(c => c.field === field);
+      return { list, current: current || '' };
+    };
+    return { created: f.created ? new Date(f.created).getTime() : 0,
+             st: track('status', f.status && f.status.name), pr: track('priority', f.priority && f.priority.name) };
+  });
+  const valueAt = (tr, T) => {
+    if (!tr.list.length) return tr.current;
+    let v = null;
+    for (const c of tr.list) { if (c.t <= T) v = c.to; else break; }
+    return v === null ? tr.list[0].from : v;
+  };
+  const points = [];
+  for (let k = weeks; k >= 0; k--) {
+    const T = nowMs - k * 7 * DAY;
+    const counts = { P0: [0,0,0,0,0], P1: [0,0,0,0,0], P2: [0,0,0,0,0] };
+    per.forEach(it => {
+      if (it.created > T) return;
+      const p = String(valueAt(it.pr, T)).trim().toUpperCase();
+      const s = TREND_STATUSES.indexOf(String(valueAt(it.st, T)).trim().toLowerCase());
+      if (counts[p] && s >= 0) counts[p][s]++;
+    });
+    const d = new Date(T);
+    const label = k === 0 ? 'Today' : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const total = [0,1,2,3,4].map(j => counts.P0[j] + counts.P1[j] + counts.P2[j]);
+    points.push({ label, counts: { P0: counts.P0, P1: counts.P1, P2: counts.P2, Total: total } });
+  }
+  return { generatedAt: nowMs, weeks, points };
+}
+
+const TREND_SERIES_COLORS = ['#5B9BD5', '#ED7D31', '#A5A5A5', '#FFC000', '#4472C4', '#70AD47'];
+const trendLabelPlugin = {
+  id: 'trendLabels',
+  afterDatasetsDraw(chart) {
+    const ctx = chart.ctx; ctx.save();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.font = 'bold 9px sans-serif';
+    chart.data.datasets.forEach((d, di) => {
+      if (!chart.isDatasetVisible(di)) return;
+      ctx.fillStyle = d.borderColor;
+      chart.getDatasetMeta(di).data.forEach((pt, i) => ctx.fillText(String(d.data[i]), pt.x, pt.y - 5));
+    });
+    ctx.restore();
+  }
+};
+function buildTrendCharts(dd, gridId, prefix, store) {
+  store.forEach(c => c.destroy()); store.length = 0;
+  const grid = document.getElementById(gridId);
+  if (!grid) return;
+  grid.innerHTML = '';
+  const head = document.createElement('div');
+  head.style.cssText = 'grid-column:1/-1;font-size:15px;font-weight:700;color:var(--jira-text);margin:4px 0 -4px;';
+  head.textContent = '📈 Weekly trend — last ' + ((dd.trend && dd.trend.weeks) || 10) + ' weeks';
+  grid.appendChild(head);
+  if (!dd.trend) {
+    const n = document.createElement('div');
+    n.className = 'chart-card soft-card';
+    n.style.cssText = 'grid-column:1/-1;color:var(--jira-text-muted);font-size:13px;';
+    n.textContent = 'Trend charts need the weekly history that only Jira holds. Use Step 2 → "Fetch Issues from Jira", then run Step 3 again.';
+    grid.appendChild(n);
+    return;
+  }
+  const titles = { P0: 'Highest (P0)', P1: 'High (P1)', P2: 'Medium (P2)', Total: 'Total' };
+  ['P0', 'P1', 'P2', 'Total'].forEach(k => {
+    const card = document.createElement('div');
+    card.className = 'chart-card soft-card';
+    card.innerHTML = '<div style="font-size:15px;font-weight:600;color:#6B7280;margin-bottom:6px;">' + titles[k] + '</div>' +
+                     '<div style="height:300px;position:relative;"><canvas id="' + prefix + '-' + k + '"></canvas></div>';
+    grid.appendChild(card);
+    const labels = dd.trend.points.map(p => p.label);
+    const series = TREND_STATUS_LABELS.map((name, j) => ({ name, data: dd.trend.points.map(p => p.counts[k][j]) }));
+    series.push({ name: 'Total', data: dd.trend.points.map(p => p.counts[k].reduce((a, b) => a + b, 0)) });
+    const chart = new Chart(document.getElementById(prefix + '-' + k).getContext('2d'), {
+      type: 'line',
+      data: { labels, datasets: series.map((s, i) => ({
+        label: s.name, data: s.data, borderColor: TREND_SERIES_COLORS[i], backgroundColor: TREND_SERIES_COLORS[i],
+        borderWidth: 2, pointRadius: 3, tension: 0
+      })) },
+      plugins: [trendLabelPlugin],
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        layout: { padding: { top: 14, right: 8 } },
+        plugins: { legend: { position: 'right', labels: { usePointStyle: true, pointStyle: 'circle', boxWidth: 8, font: { size: 11 } } } },
+        scales: {
+          x: { title: { display: true, text: 'Date', font: { weight: 'bold' } }, ticks: { font: { size: 10 }, maxRotation: 50, minRotation: 40 }, grid: { display: false } },
+          y: { beginAtZero: true, title: { display: true, text: 'Issue Count', font: { weight: 'bold' } }, ticks: { font: { size: 10 }, precision: 0 }, grid: { color: '#EEF0F3' } }
+        }
+      }
+    });
+    store.push(chart);
+  });
+}
+let inlineTrendCharts = [];
+let currentTrendCharts = [];
+
 function buildPriorityTable(dd, tableId) {
   const tbl = document.getElementById(tableId);
   const statuses = dd.allStatuses;
@@ -2395,6 +2511,7 @@ function renderInlineDashboard(dd) {
   inlinePieCharts = [];
   if (inlineBarChart) { inlineBarChart.destroy(); inlineBarChart = null; }
   buildPieCharts(dd, 'inlinePieChartGrid', 'ipie', inlinePieCharts);
+  buildTrendCharts(dd, 'inlineTrendGrid', 'itrend', inlineTrendCharts);
   inlineBarChart = buildBarChart(dd, 'inlineLabelBarChart', null);
   buildPriorityTable(dd, 'inlinePriorityTable');
 }
@@ -2407,6 +2524,7 @@ function renderDashboard(dd) {
   currentPieCharts = [];
   if (currentBarChart) { currentBarChart.destroy(); currentBarChart = null; }
   buildPieCharts(dd, 'pieChartGrid', 'pie', currentPieCharts);
+  buildTrendCharts(dd, 'trendGrid', 'trend', currentTrendCharts);
   currentBarChart = buildBarChart(dd, 'labelBarChart', null);
   buildPriorityTable(dd, 'priorityTable');
 }
@@ -2735,6 +2853,8 @@ async function fetchJiraIssues() {
 
     // Comments come from a separate endpoint so the author's display name is included
     const commentsByKey = new Map();
+    const changesByKey = new Map();     // status / priority history, for the weekly trend charts
+    let historyOk = true;
     let done = 0;
     const queue = issues.slice();
     async function worker() {
@@ -2756,8 +2876,23 @@ async function fetchJiraIssues() {
         }
         list.sort((a, b) => new Date(b.when) - new Date(a.when));   // newest first
         commentsByKey.set(issue.key, list);
+        if (historyOk) {
+          try {
+            const ch = []; let hs = 0;
+            while (true) {
+              const pg = await jiraCall(`/rest/api/3/issue/${encodeURIComponent(issue.key)}/changelog?startAt=${hs}&maxResults=100`);
+              (pg.values || []).forEach(hist => (hist.items || []).forEach(it => {
+                if (it.field === 'status' || it.field === 'priority')
+                  ch.push({ t: new Date(hist.created).getTime(), field: it.field, from: it.fromString || '', to: it['toString'] || '' });
+              }));
+              hs += (pg.values || []).length;
+              if (pg.isLast || !pg.values || !pg.values.length || hs >= (pg.total ?? hs)) break;
+            }
+            changesByKey.set(issue.key, ch);
+          } catch (hErr) { historyOk = false; console.warn('Issue history unavailable:', hErr); }
+        }
         done++;
-        if (done % 5 === 0 || !queue.length) progress(`Reading comments ${done}/${issues.length}...`);
+        if (done % 5 === 0 || !queue.length) progress(`Reading comments & history ${done}/${issues.length}...`);
       }
     }
     await Promise.all(Array.from({ length: Math.min(5, issues.length) }, worker));
@@ -2791,12 +2926,14 @@ async function fetchJiraIssues() {
     });
 
     const stamp = new Date().toISOString().slice(0, 10);
-    dataSheet = { name: `Jira_${projectKey}_${stamp}.xlsx`, headers, rows, workbook: null, arrayBuffer: null };
+    dataSheet = { name: `Jira_${projectKey}_${stamp}.xlsx`, headers, rows, workbook: null, arrayBuffer: null,
+                  trend: historyOk ? buildJiraTrend(issues, changesByKey, Date.now()) : null };
     { const pj = (jiraProjects || []).find(x => x.key === projectKey); if (pj && !getProjectName()) setProjectNameIfPristine(pj.name); }
 
     const totalComments = [...commentsByKey.values()].reduce((n, l) => n + l.length, 0);
     setJiraStatus('Connected', 'ok');
-    hint.textContent = `Loaded ${issues.length} issues from ${projectKey} with ${totalComments} comments.`;
+    hint.textContent = `Loaded ${issues.length} issues from ${projectKey} with ${totalComments} comments.` +
+      (dataSheet.trend ? ' Weekly history for the trend charts is included.' : ' Issue history could not be read, so trend charts will be missing.');
     showSuccess(`✓ Fetched ${issues.length} issues and ${totalComments} comments from ${projectKey}. Comment authors kept as real names. Continue with Step 3 or a sync.`);
     updateButtons();
     updatePreview();
