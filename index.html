@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Jira Spreadsheet Integrator v2.0</title>
+<title>Jira Spreadsheet Integrator v2.2</title>
 
 <!-- ExcelJS -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -412,7 +412,7 @@
 <!-- HEADER -->
 <header>
   <div class="header-logo"><i data-lucide="layout-dashboard"></i></div>
-  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v2.0</span>
+  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v2.2</span>
   <nav class="header-nav">
     <span>Projects</span>
     <span>Filters</span>
@@ -1111,7 +1111,7 @@
 </div>
 
 <footer>
-  <p>© 2026 Spreadsheet Mapper Pro • v2.0 • Built with Jira-style Precision • Runs entirely in your browser</p>
+  <p>© 2026 Spreadsheet Mapper Pro • v2.2 • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
 <script src="config.js"></script>
@@ -1653,6 +1653,8 @@ function buildSummarySheet(sheetXml, S, P, labels) {
     S.forEach((s, j) => { fml(rPie + 1 + j, b.lab, cL(2 + 2 * j) + rBPh, pieLabS); fml(rPie + 1 + j, b.pct, cL(3 + 2 * j) + b.src, pieValS); });
   });
 
+  // The catch-all label "Others" also counts the issues whose Labels cell is empty
+  const orBlank = (lbl, f, ref) => String(lbl).trim().toLowerCase() === 'others' ? f(ref) + '+' + f('""') : f(ref);
   // ---------- 4) Catalog × Status (one row per label of the Issue List) ----------
   const titleRow = (r, c0, text) => { str(r, c0, text, cs.t0); for (let j = 1; j <= N; j++) blank(r, c0 + j, j === N ? cs.te : cs.tm); };
   const pp = P.slice(0, 2).map((p, i) => i), ppName = P.slice(0, 2).map(p => p.name).join('+');
@@ -1664,9 +1666,9 @@ function buildSummarySheet(sheetXml, S, P, labels) {
     str(r, 1, lbl, cs.lab); str(r, s2, lbl, cs.lab); blank(r, 2 + N, cs.gapB);
     S.forEach((s, j) => {
       const c1 = cL(2 + j), c2 = cL(s2 + 1 + j);
-      fml(r, 2 + j, 'COUNTIFS(' + sCrit(j, '$' + c1 + '$' + rCatH) + ',__ISL__!$D:$D,$B' + r + ')', cs.cnt);
-      const k2 = sCrit(j, '$' + c2 + '$' + rCatH) + ',__ISL__!$D:$D,$' + cL(s2) + r;
-      fml(r, s2 + 1 + j, pp.map(i => 'COUNTIFS(' + k2 + ',' + pLit(i) + ')').join('+'), cs.cnt);
+      fml(r, 2 + j, orBlank(lbl, lc => 'COUNTIFS(' + sCrit(j, '$' + c1 + '$' + rCatH) + ',__ISL__!$D:$D,' + lc + ')', '$B' + r), cs.cnt);
+      const k2 = (lc) => sCrit(j, '$' + c2 + '$' + rCatH) + ',__ISL__!$D:$D,' + lc;
+      fml(r, s2 + 1 + j, orBlank(lbl, lc => pp.map(i => 'COUNTIFS(' + k2(lc) + ',' + pLit(i) + ')').join('+'), '$' + cL(s2) + r), cs.cnt);
     });
   });
   str(sum1, 1, cs.sumLab, cs.sumL);
@@ -1685,7 +1687,7 @@ function buildSummarySheet(sheetXml, S, P, labels) {
     b.labels.forEach((lbl, i) => {
       const r = b.d0 + i, last = i === b.labels.length - 1;
       str(r, 2, lbl, last ? pc.slLast : pc.sl);
-      OS.forEach((x, k) => fml(r, 3 + k, 'COUNTIFS(' + sCrit(x.j, '$' + cL(3 + k) + '$' + b.hdr) + ',__ISL__!$D:$D,$C' + r + ',' + pLit(b.bi) + ')', last ? pc.scLast : pc.sc));
+      OS.forEach((x, k) => fml(r, 3 + k, orBlank(lbl, lc => 'COUNTIFS(' + sCrit(x.j, '$' + cL(3 + k) + '$' + b.hdr) + ',__ISL__!$D:$D,' + lc + ',' + pLit(b.bi) + ')', '$C' + r), last ? pc.scLast : pc.sc));
     });
     OS.forEach((x, k) => { const c = cL(3 + k); fml(b.sum, 3 + k, 'SUM(' + c + b.d0 + ':' + c + b.d1 + ')', pc.sumS); });
   });
@@ -1808,9 +1810,10 @@ async function readIssueSheetStats(zip, sheetName) {
     });
     if (s) { const k = s.toLowerCase(); if (!st.has(k)) st.set(k, { name: s, count: 0 }); st.get(k).count++; }
     if (p) { const k = p.toLowerCase(); if (!pr.has(k)) pr.set(k, { name: parsedP(p), count: 0 }); pr.get(k).count++; }
-    if (l) { const k = l.toLowerCase(); if (!lb.has(k)) lb.set(k, { name: l, count: 0, by: new Map() }); const e = lb.get(k); e.count++; if (p) e.by.set(p.toLowerCase(), true); }
+    if (!l) l = 'Others';                                   // empty Labels cell → Others
+    if (s || p || l) { const k = l.toLowerCase(); if (!lb.has(k)) lb.set(k, { name: l, count: 0, by: new Map() }); const e = lb.get(k); e.count++; if (p) e.by.set(p.toLowerCase(), true); }
   });
-  const all = [...lb.values()].sort((a, b) => b.count - a.count);      // stable: ties keep their order of appearance
+  const all = [...lb.values()].sort((a, b) => (a.name.toLowerCase() === 'others') - (b.name.toLowerCase() === 'others') || b.count - a.count);   // 'Others' always last      // stable: ties keep their order of appearance
   const labels = { all: all.map(e => e.name) };
   for (const k of pr.keys()) labels[k] = all.filter(e => e.by.has(k)).map(e => e.name);     // labels that occur with that priority
   return { statuses: [...st.values()], priorities: [...pr.values()], labels };
@@ -2531,7 +2534,8 @@ async function processSpreadsheet() {
       dataSheet.rows.forEach(row => {
         const p = String(row[priorityIdx]||'').trim();
         const s = String(row[statusIdx]||'').trim();
-        const l = labelsIdx !== -1 ? String(row[labelsIdx]||'').trim() : '';
+        let l = labelsIdx !== -1 ? String(row[labelsIdx]||'').trim() : '';
+        if (!l) l = 'Others';                       // empty Labels → Others
         if (priorities.includes(p)) {
           if (!statusCounts[p]) statusCounts[p] = {};
           statusCounts[p][s] = (statusCounts[p][s]||0) + 1;
@@ -2922,7 +2926,11 @@ function buildPieCharts(dd, gridId, prefix, chartStore) {
   chartStore.length = 0;
   const pieGrid = document.getElementById(gridId);
   pieGrid.innerHTML = '';
-  dd.priorityStatus.forEach((ps, idx) => {
+  // one pie per Priority row of the "Priority vs Status" table, plus one for the Total of all of them
+  const totMap = new Map();
+  dd.priorityStatus.forEach(ps => ps.data.forEach(d => totMap.set(d.name, (totMap.get(d.name) || 0) + d.value)));
+  const pieList = dd.priorityStatus.concat([{ priority: 'Total', data: [...totMap].map(([name, value]) => ({ name, value })) }]);
+  pieList.forEach((ps, idx) => {
     const total = ps.data.reduce((a, d) => a + d.value, 0);
     const sorted = ps.data.slice().sort((a, b) => b.value - a.value);
     const card = document.createElement('div');
@@ -5170,7 +5178,8 @@ async function startLocalSync(tabName) {
         dataSheet.rows.forEach(row=>{
           const p=String(row[piIdx]||'').trim(),s=String(row[siIdx]||'').trim(),l=liIdx!==-1?String(row[liIdx]||'').trim():'';
           if(priorities.includes(p)){sc[p]=sc[p]||{};sc[p][s]=(sc[p][s]||0)+1;}
-          if(l) l.split(/[\s,]+/).filter(Boolean).forEach(lb=>{lc[lb]=lc[lb]||{};lc[lb][s]=(lc[lb][s]||0)+1;});
+          const lt=l||'Others';   // empty Labels -> Others
+          lt.split(/[\s,]+/).filter(Boolean).forEach(lb=>{lc[lb]=lc[lb]||{};lc[lb][s]=(lc[lb][s]||0)+1;});
         });
         const allS=[...new Set(dataSheet.rows.map(r=>String(r[siIdx]||'').trim()).filter(Boolean))];
         const td=priorities.map(p=>{const counts=sc[p]||{};const row={priority:p};allS.forEach(s=>{row[s]=counts[s]||0;});return row;});
