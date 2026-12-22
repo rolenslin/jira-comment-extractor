@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Jira Spreadsheet Integrator v2.3</title>
+<title>Jira Spreadsheet Integrator v2.4</title>
 
 <!-- ExcelJS -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -412,7 +412,7 @@
 <!-- HEADER -->
 <header>
   <div class="header-logo"><i data-lucide="layout-dashboard"></i></div>
-  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v2.3</span>
+  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v2.4</span>
   <nav class="header-nav">
     <span>Projects</span>
     <span>Filters</span>
@@ -1111,7 +1111,7 @@
 </div>
 
 <footer>
-  <p>© 2026 Spreadsheet Mapper Pro • v2.3 • Built with Jira-style Precision • Runs entirely in your browser</p>
+  <p>© 2026 Spreadsheet Mapper Pro • v2.4 • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
 <script src="config.js"></script>
@@ -3095,8 +3095,11 @@ function buildTrendCharts(dd, gridId, prefix, store) {
     grid.appendChild(n);
     return;
   }
-  const titles = {}; dd.trend.priorities.forEach(p => { titles[p] = p; }); titles.Total = 'Total';
-  dd.trend.priorities.concat(['Total']).forEach((k, ki) => {
+  // only the Priorities listed in the "Priority vs Status Count Summary" table get a chart, plus Total
+  const inTable = new Set((dd.tableData || []).map(r => String(r.priority).trim().toLowerCase()));
+  const trendPris = dd.trend.priorities.filter(p => !inTable.size || inTable.has(String(p).trim().toLowerCase()));
+  const titles = {}; trendPris.forEach(p => { titles[p] = p; }); titles.Total = 'Total';
+  trendPris.concat(['Total']).forEach((k, ki) => {
     const card = document.createElement('div');
     card.className = 'chart-card soft-card';
     card.innerHTML = '<div style="font-size:15px;font-weight:600;color:#6B7280;margin-bottom:6px;">' + titles[k] + '</div>' +
