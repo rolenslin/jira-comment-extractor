@@ -2425,6 +2425,16 @@ function buildJiraTrend(issues, changesByKey, nowMs, weeks = 10) {
 }
 
 const TREND_SERIES_COLORS = ['#5B9BD5', '#ED7D31', '#A5A5A5', '#FFC000', '#4472C4', '#70AD47'];
+// keeps the legend clear of the plot area: widen its box, then slide it right by the same amount
+const trendLegendGapPlugin = {
+  id: 'trendLegendGap',
+  beforeInit(chart) {
+    const lg = chart.legend; if (!lg) return;
+    const fit = lg.fit;
+    lg.fit = function () { fit.call(this); this.width += 34; };
+  },
+  afterLayout(chart) { if (chart.legend) { chart.legend.left += 34; chart.legend.right += 34; } }
+};
 const trendLabelPlugin = {
   id: 'trendLabels',
   afterDatasetsDraw(chart) {
@@ -2471,13 +2481,13 @@ function buildTrendCharts(dd, gridId, prefix, store) {
         label: s.name, data: s.data, borderColor: TREND_SERIES_COLORS[i], backgroundColor: TREND_SERIES_COLORS[i],
         borderWidth: 2, pointRadius: 3, tension: 0
       })) },
-      plugins: [trendLabelPlugin],
+      plugins: [trendLabelPlugin, trendLegendGapPlugin],
       options: {
         responsive: true, maintainAspectRatio: false,
         layout: { padding: { top: 14, right: 8 } },
         plugins: { legend: { position: 'right', labels: { usePointStyle: true, pointStyle: 'circle', boxWidth: 8, font: { size: 11 } } } },
         scales: {
-          x: { title: { display: true, text: 'Date', font: { weight: 'bold' } }, ticks: { font: { size: 10 }, maxRotation: 50, minRotation: 40 }, grid: { display: false } },
+          x: { offset: true, title: { display: true, text: 'Date', font: { weight: 'bold' } }, ticks: { font: { size: 10 }, maxRotation: 50, minRotation: 40 }, grid: { display: false } },
           y: { beginAtZero: true, title: { display: true, text: 'Issue Count', font: { weight: 'bold' } }, ticks: { font: { size: 10 }, precision: 0 }, grid: { color: '#EEF0F3' } }
         }
       }
