@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Jira Spreadsheet Integrator v1.5</title>
+<title>Jira Spreadsheet Integrator v1.6</title>
 
 <!-- ExcelJS -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -398,6 +398,8 @@
   .modal-tab-btn svg { color: #A5ADBA; width: 16px; height: 16px; }
   .modal-tab-btn:hover svg { color: var(--jira-blue); }
   .modal-footer { display: flex; justify-content: flex-end; }
+  .modal-tab-btn.selected { border-color: var(--jira-blue) !important; background: var(--jira-blue-light) !important; color: var(--jira-blue); font-weight: 600; }
+  #tabApplyBtn:disabled { opacity: .45; cursor: not-allowed !important; }
   .btn-cancel { background: none; border: none; font-size: 13px; font-weight: 500; color: var(--jira-text-muted); cursor: pointer; padding: 6px 12px; border-radius: 4px; }
   .btn-cancel:hover { color: var(--jira-text); background: var(--jira-bg); }
 
@@ -410,7 +412,7 @@
 <!-- HEADER -->
 <header>
   <div class="header-logo"><i data-lucide="layout-dashboard"></i></div>
-  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v1.5</span>
+  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v1.6</span>
   <nav class="header-nav">
     <span>Projects</span>
     <span>Filters</span>
@@ -1101,13 +1103,14 @@
     </div>
     <div class="modal-body" id="tabList"></div>
     <div class="modal-footer">
+      <button class="btn-primary" id="tabApplyBtn" onclick="applySheetPicker()" disabled style="border:none;font-size:13px;font-weight:600;padding:7px 18px;border-radius:4px;cursor:pointer;">Apply</button>
       <button class="btn-cancel" onclick="closeModal()">Cancel</button>
     </div>
   </div>
 </div>
 
 <footer>
-  <p>© 2026 Spreadsheet Mapper Pro • v1.5 • Built with Jira-style Precision • Runs entirely in your browser</p>
+  <p>© 2026 Spreadsheet Mapper Pro • v1.6 • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
 <script src="config.js"></script>
@@ -2154,10 +2157,45 @@ function applyTrendSnapshot(xml, sst, counts, serial) {
     if (nextRow) { nextRow.inner = moved; }
     else { const i = sh.rows.indexOf(today); sh.rows.splice(i + 1, 0, movedRow); }
   }
+  // Cache a value for every trend-row formula (Total columns etc.), so viewers that do not
+  // recalculate on open (previews, Google import) do not show blank cells.
+  fillTrendCache(sh.rows.filter(r => r.n >= hdr.n + 1 && r.n <= N + 2), formulaOf);
   const out = sh.head + sh.rows.map(r => '<row ' + r.attrs.trim() + '>' + r.inner + '</row>').join('') + sh.tail;
   return { xml: out, mode: sameDay ? 'refreshed' : 'added', todayRow: sameDay ? N : N + 1, firstRow: hdr.n + 1 };
 }
 
+
+// Evaluates simple trend-row formulas (SUM(range), +, -, same-row refs) and stores <v> on cells that have none.
+function fillTrendCache(rows, formulaOf) {
+  const cn = (c) => { let n = 0; for (const ch of c) n = n * 26 + ch.charCodeAt(0) - 64; return n; };
+  const vals = {};
+  rows.forEach(r => parseCells(r.inner).forEach(c => {
+    if (formulaOf(c) === null) { const m = c.inner.match(/<v>([^<]*)<\/v>/); if (m && /^-?[\d.]+(e[+-]?\d+)?$/i.test(m[1]) && !/t="(s|str|e|b)"/.test(c.attrs)) vals[c.col + r.n] = +m[1]; }
+  }));
+  const evalF = (f) => {
+    let ok = true;
+    let e = f.replace(/\$/g, '').replace(/SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)/g, (m, c1, r1, c2, r2) => {
+      let t = 0; for (let r = +r1; r <= +r2; r++) for (let c = cn(c1); c <= cn(c2); c++) {
+        let L = '', n = c; while (n > 0) { const k = (n - 1) % 26; L = String.fromCharCode(65 + k) + L; n = Math.floor((n - 1) / 26); }
+        t += vals[L + r] || 0; }
+      return String(t); });
+    e = e.replace(/\b([A-Z]{1,3}\d+)\b/g, (m, ref) => String(vals[ref] || 0));
+    if (!/^[\d+\-*/().\s]+$/.test(e)) ok = false;
+    if (!ok) return null;
+    try { const v = Function('"use strict";return (' + e + ')')(); return isFinite(v) ? v : null; } catch (x) { return null; }
+  };
+  for (let pass = 0; pass < 3; pass++) rows.forEach(r => {
+    r.inner = parseCells(r.inner).map(c => {
+      const f = formulaOf(c);
+      if (f === null) return c.raw !== undefined ? c.raw : '<c' + c.attrs + (c.inner ? '>' + c.inner + '</c>' : '/>');
+      const v = evalF(f.replace(/&amp;/g, '&'));
+      if (v === null) return '<c' + c.attrs + '>' + c.inner + '</c>';
+      vals[c.col + r.n] = v;
+      const attrs = c.attrs.replace(/\s+t="(?:str|e|b)"/, '');
+      return '<c' + attrs + '><f>' + xmlTextEsc(f) + '</f><v>' + v + '</v></c>';
+    }).join('');
+  });
+}
 // Adds today's snapshot to the Summary page of a workbook (buffer in, buffer out)
 async function updateSummaryTrend(buffer, issueSheetName, history = [], opts = {}) {
   const zip = await JSZip.loadAsync(buffer);
@@ -4202,15 +4240,28 @@ async function driveUpload(meta, buffer) {
 
 // Show the worksheet picker; `handler` is the name of a global function that
 // receives the chosen sheet name (local sync, Drive sync, or the Jira push all use it)
+let pickerFn = null, pickerNames = [], pickerSel = -1;
+// A click only selects the sheet; nothing runs until Apply is pressed.
+function selectPickerTab(i) {
+  pickerSel = i;
+  document.querySelectorAll('#tabList .modal-tab-btn').forEach(b => b.classList.toggle('selected', +b.dataset.idx === i));
+  document.getElementById('tabApplyBtn').disabled = false;
+}
+function applySheetPicker() {
+  if (pickerSel < 0 || !pickerFn || typeof window[pickerFn] !== 'function') return;
+  window[pickerFn](pickerNames[pickerSel]);
+}
 function openSheetPicker(fileLabel, sheetNames, handler) {
   const fn = handler || 'startLocalSync';
   document.getElementById('pendingFileName').textContent = fileLabel;
-  document.getElementById('tabList').innerHTML = sheetNames.map(name =>
-    `<button class="modal-tab-btn" onclick="${fn}('${escapeHtml(name)}')">
+  pickerFn = fn; pickerNames = sheetNames.slice(); pickerSel = -1;
+  document.getElementById('tabList').innerHTML = sheetNames.map((name, i) =>
+    `<button class="modal-tab-btn" data-idx="${i}" onclick="selectPickerTab(${i})">
       <span>${escapeHtml(name)}</span>
       <i data-lucide="chevron-right"></i>
     </button>`
   ).join('');
+  document.getElementById('tabApplyBtn').disabled = true;
   if (typeof lucide !== 'undefined') lucide.createIcons();
   const sumRow = document.getElementById('summaryOptRow');
   if (sumRow) {
