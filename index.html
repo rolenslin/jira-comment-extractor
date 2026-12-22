@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Jira Spreadsheet Integrator v1.6</title>
+<title>Jira Spreadsheet Integrator v1.7</title>
 
 <!-- ExcelJS -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -412,7 +412,7 @@
 <!-- HEADER -->
 <header>
   <div class="header-logo"><i data-lucide="layout-dashboard"></i></div>
-  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v1.6</span>
+  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v1.7</span>
   <nav class="header-nav">
     <span>Projects</span>
     <span>Filters</span>
@@ -1110,7 +1110,7 @@
 </div>
 
 <footer>
-  <p>© 2026 Spreadsheet Mapper Pro • v1.6 • Built with Jira-style Precision • Runs entirely in your browser</p>
+  <p>© 2026 Spreadsheet Mapper Pro • v1.7 • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
 <script src="config.js"></script>
@@ -2157,20 +2157,36 @@ function applyTrendSnapshot(xml, sst, counts, serial) {
     if (nextRow) { nextRow.inner = moved; }
     else { const i = sh.rows.indexOf(today); sh.rows.splice(i + 1, 0, movedRow); }
   }
+  // The template's Today row may have no Total formulas: make sure every block's Total cell has one
+  { const tr = sh.rows.find(r => r.n === (sameDay ? N : N + 1) && /Today/i.test(cellValueText(parseCells(r.inner).find(c => c.col === 'B') || { inner: '', attrs: '' }, sst) || '') || r.n === (sameDay ? N : N + 1));
+    if (tr && /today/i.test(parseCells(tr.inner).map(c => cellValueText(c, sst)).join(' '))) {
+      const n = tr.n; let inner = tr.inner;
+      blocks.forEach(bk => {
+        const tc = colLetter(bk.total), c0 = parseCells(inner).find(c => c.col === tc);
+        if (c0 && !cellIsEmpty(c0)) return;
+        const f = 'SUM(' + colLetter(bk.s + 1) + n + ':' + colLetter(bk.s + bk.names.length) + n + ')';
+        const cell = '<c r="' + tc + n + '"' + (c0 ? c0.attrs.replace(/\s*\br="[A-Z]+\d+"/, '').replace(/\s+t="\w+"/, '') : '') + '><f>' + f + '</f></c>';
+        if (c0) inner = inner.replace(new RegExp('<c\\b[^>]*\\br="' + tc + n + '"[^>]*?(?:/>|>[\\s\\S]*?</c>)'), cell);
+        else inner += cell;
+      });
+      // keep cells ordered by column
+      const cs = parseCells(inner).map(c => ({ c, k: colNum(c.col), raw: '<c' + c.attrs + (c.inner ? '>' + c.inner + '</c>' : '/>') })).sort((x, y) => x.k - y.k);
+      tr.inner = cs.map(x => x.raw).join('');
+    } }
   // Cache a value for every trend-row formula (Total columns etc.), so viewers that do not
   // recalculate on open (previews, Google import) do not show blank cells.
-  fillTrendCache(sh.rows.filter(r => r.n >= hdr.n + 1 && r.n <= N + 2), formulaOf);
+  fillTrendCache(sh.rows.filter(r => r.n >= hdr.n + 1 && r.n <= N + 2), formulaOf, sh.rows);
   const out = sh.head + sh.rows.map(r => '<row ' + r.attrs.trim() + '>' + r.inner + '</row>').join('') + sh.tail;
   return { xml: out, mode: sameDay ? 'refreshed' : 'added', todayRow: sameDay ? N : N + 1, firstRow: hdr.n + 1 };
 }
 
 
 // Evaluates simple trend-row formulas (SUM(range), +, -, same-row refs) and stores <v> on cells that have none.
-function fillTrendCache(rows, formulaOf) {
+function fillTrendCache(rows, formulaOf, allRows) {
   const cn = (c) => { let n = 0; for (const ch of c) n = n * 26 + ch.charCodeAt(0) - 64; return n; };
   const vals = {};
-  rows.forEach(r => parseCells(r.inner).forEach(c => {
-    if (formulaOf(c) === null) { const m = c.inner.match(/<v>([^<]*)<\/v>/); if (m && /^-?[\d.]+(e[+-]?\d+)?$/i.test(m[1]) && !/t="(s|str|e|b)"/.test(c.attrs)) vals[c.col + r.n] = +m[1]; }
+  (allRows || rows).forEach(r => parseCells(r.inner).forEach(c => {
+    if (true) { const m = c.inner.match(/<v>([^<]*)<\/v>/); if (m && /^-?[\d.]+(e[+-]?\d+)?$/i.test(m[1]) && !/t="(s|str|e|b)"/.test(c.attrs)) vals[c.col + r.n] = +m[1]; }
   }));
   const evalF = (f) => {
     let ok = true;
@@ -2179,7 +2195,7 @@ function fillTrendCache(rows, formulaOf) {
         let L = '', n = c; while (n > 0) { const k = (n - 1) % 26; L = String.fromCharCode(65 + k) + L; n = Math.floor((n - 1) / 26); }
         t += vals[L + r] || 0; }
       return String(t); });
-    e = e.replace(/\b([A-Z]{1,3}\d+)\b/g, (m, ref) => String(vals[ref] || 0));
+    e = e.replace(/\b([A-Z]{1,3}\d+)\b/g, (m, ref) => { if (!(ref in vals)) ok = false; return String(vals[ref] || 0); });
     if (!/^[\d+\-*/().\s]+$/.test(e)) ok = false;
     if (!ok) return null;
     try { const v = Function('"use strict";return (' + e + ')')(); return isFinite(v) ? v : null; } catch (x) { return null; }
