@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Jira Spreadsheet Integrator v1.1</title>
+<title>Jira Spreadsheet Integrator v1.2</title>
 
 <!-- ExcelJS -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -410,7 +410,7 @@
 <!-- HEADER -->
 <header>
   <div class="header-logo"><i data-lucide="layout-dashboard"></i></div>
-  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v1.1</span>
+  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v1.2</span>
   <nav class="header-nav">
     <span>Projects</span>
     <span>Filters</span>
@@ -1105,7 +1105,7 @@
 </div>
 
 <footer>
-  <p>© 2026 Spreadsheet Mapper Pro • v1.1 • Built with Jira-style Precision • Runs entirely in your browser</p>
+  <p>© 2026 Spreadsheet Mapper Pro • v1.2 • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
 <script src="config.js"></script>
@@ -1440,7 +1440,14 @@ async function mergeSummaryStyles(tgtXml, srcXml) {
   return { xml: (xml.startsWith('<?xml') ? '' : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n') + xml, xfOffset: off.xf };
 }
 
-async function ensureSummarySheet(buffer, issueSheetName) {
+// The template's own project name must never leak into a generated file
+function summaryProjectLabel(projectName, issueSheetName) {
+  const typed = String(projectName || '').trim();
+  if (typed) return typed;
+  const derived = String(issueSheetName || '').replace(/[_ ]*Jira[_ ]*Issue[_ ]*List\s*$/i, '').replace(/_/g, ' ').trim();
+  return derived || 'Project';
+}
+async function ensureSummarySheet(buffer, issueSheetName, projectName) {
   const zip = await JSZip.loadAsync(buffer);
   let wbXml = await zip.file('xl/workbook.xml').async('string');
   const sheetTags = wbXml.match(/<sheet\b[^>]*\/>/g) || [];
@@ -1470,6 +1477,7 @@ async function ensureSummarySheet(buffer, issueSheetName) {
       if (k === 'priority') letters.priority = L; else if (k === 'status') letters.status = L; else if (k === 'labels' || k === 'label') letters.labels = L;
     }
   }
+  const projLabel = xmlTextEsc(summaryProjectLabel(projectName, issueSheetName));
   const sheetRef = "'" + xmlTextEsc(String(issueSheetName).replace(/'/g, "''")) + "'";
 
   // styles
@@ -1478,7 +1486,7 @@ async function ensureSummarySheet(buffer, issueSheetName) {
   const xo = styles.xfOffset;
 
   // sheet xml: formula target + style ids
-  let sx = await bundle.file('sheet.xml').async('string');
+  let sx = (await bundle.file('sheet.xml').async('string')).replace(/San Miguel/g, () => projLabel);
   sx = sx.replace(/__ISL__!\$([ABD]):\$\1/g, (m, c) => sheetRef + '!$' + (c === 'A' ? letters.priority : c === 'B' ? letters.status : letters.labels) + ':$' + (c === 'A' ? letters.priority : c === 'B' ? letters.status : letters.labels));
   sx = sx.replace(/__ISL__/g, sheetRef);
   sx = sx.replace(/(<c\b[^>]*?\bs=")(\d+)(")/g, (m, a, n, b) => a + (+n + xo) + b)
@@ -1494,7 +1502,7 @@ async function ensureSummarySheet(buffer, issueSheetName) {
   const chartMap = {};
   for (let i = 1; i <= 14; i++) {
     chartMap[i] = chartN + i;
-    zip.file('xl/charts/chart' + (chartN + i) + '.xml', await bundle.file('chart' + i + '.xml').async('string'));
+    zip.file('xl/charts/chart' + (chartN + i) + '.xml', (await bundle.file('chart' + i + '.xml').async('string')).replace(/San Miguel/g, () => projLabel));
     ctXml = ctXml.replace('</Types>', '<Override PartName="/xl/charts/chart' + (chartN + i) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/></Types>');
   }
   drawRels = drawRels.replace(/\.\.\/charts\/chart(\d+)\.xml/g, (m, n) => '../charts/chart' + chartMap[+n] + '.xml');
@@ -1970,7 +1978,7 @@ async function processSpreadsheet() {
 
     // Download
     const rawBuffer = await excelWb.xlsx.writeBuffer();
-    let withSummary = await ensureSummarySheet(rawBuffer, targetSheetName);
+    let withSummary = await ensureSummarySheet(rawBuffer, targetSheetName, projectName);
     try {
       // 10 weeks of weekly history (Jira only) fill the trend table before today's row
       const hist = (dataSheet.trend ? dataSheet.trend.points.slice(0, -1) : []).map(pt => ({ serial: pt.serial, counts: pt.counts }));
@@ -4693,7 +4701,7 @@ async function startLocalSync(tabName) {
     // Master that already has one → left exactly as it is.
     let summaryNote = ' Summary page kept as is.';
     try {
-      const sres = await ensureSummarySheet(outputBuffer, tabName);
+      const sres = await ensureSummarySheet(outputBuffer, tabName, getProjectName());
       if (sres.added) { outputBuffer = sres.buffer; summaryNote = ' Summary page + charts added.'; }
     } catch (sumErr) { console.warn('Summary sheet failed:', sumErr); summaryNote = ' (Summary page could not be added: ' + sumErr.message + ')'; }
     if (updateSummaryTrendWanted) {
