@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Jira Spreadsheet Integrator</title>
+<title>Jira Spreadsheet Integrator v1.0</title>
 
 <!-- ExcelJS -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -410,6 +410,7 @@
 <!-- HEADER -->
 <header>
   <div class="header-logo"><i data-lucide="layout-dashboard"></i></div>
+  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v1.0</span>
   <nav class="header-nav">
     <span>Projects</span>
     <span>Filters</span>
@@ -1104,7 +1105,7 @@
 </div>
 
 <footer>
-  <p>© 2026 Spreadsheet Mapper Pro • Built with Jira-style Precision • Runs entirely in your browser</p>
+  <p>© 2026 Spreadsheet Mapper Pro • v1.0 • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
 <script src="config.js"></script>
@@ -1712,13 +1713,16 @@ function applyTrendSnapshot(xml, sst, counts, serial) {
 }
 
 // Adds today's snapshot to the Summary page of a workbook (buffer in, buffer out)
-async function updateSummaryTrend(buffer, issueSheetName) {
+async function updateSummaryTrend(buffer, issueSheetName, history = []) {
   const zip = await JSZip.loadAsync(buffer);
   const sumPath = await sheetPathByName(zip, 'Summary');
   if (!sumPath) return { buffer, mode: 'none' };
   const counts = await countIssuesByPriority(zip, issueSheetName);
   const sst = await loadSst(zip);
-  const res = applyTrendSnapshot(await zip.file(sumPath).async('string'), sst, counts, excelSerialToday());
+  // earlier weeks first (from the Jira history), then today's row
+  let xml = await zip.file(sumPath).async('string');
+  for (const hp of history) xml = applyTrendSnapshot(xml, sst, hp.counts, hp.serial).xml;
+  const res = applyTrendSnapshot(xml, sst, counts, excelSerialToday());
   zip.file(sumPath, res.xml);
   let wbXml = await zip.file('xl/workbook.xml').async('string');
   if (/<calcPr\b/.test(wbXml)) { if (!/fullCalcOnLoad=/.test(wbXml.match(/<calcPr\b[^>]*>/)[0])) wbXml = wbXml.replace(/<calcPr\b([^>]*?)(\/?)>/, '<calcPr$1 fullCalcOnLoad="1"$2>'); }
@@ -1959,7 +1963,11 @@ async function processSpreadsheet() {
     // Download
     const rawBuffer = await excelWb.xlsx.writeBuffer();
     let withSummary = await ensureSummarySheet(rawBuffer, targetSheetName);
-    try { withSummary = await updateSummaryTrend(withSummary.buffer, targetSheetName); }
+    try {
+      // 10 weeks of weekly history (Jira only) fill the trend table before today's row
+      const hist = (dataSheet.trend ? dataSheet.trend.points.slice(0, -1) : []).map(pt => ({ serial: pt.serial, counts: pt.counts }));
+      withSummary = await updateSummaryTrend(withSummary.buffer, targetSheetName, hist);
+    }
     catch (trendErr) { console.warn('Summary trend table failed:', trendErr); }
     const stamp = new Date().toISOString().slice(0,10).replace(/-/g,'');
     downloadBlob(withSummary.buffer, `${targetSheetName.replace(/ /g,'_')}_${stamp}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -2419,7 +2427,8 @@ function buildJiraTrend(issues, changesByKey, nowMs, weeks = 10) {
     const d = new Date(T);
     const label = k === 0 ? 'Today' : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     const total = [0,1,2,3,4].map(j => counts.P0[j] + counts.P1[j] + counts.P2[j]);
-    points.push({ label, counts: { P0: counts.P0, P1: counts.P1, P2: counts.P2, Total: total } });
+    const serial = Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / DAY);
+    points.push({ label, serial, counts: { P0: counts.P0, P1: counts.P1, P2: counts.P2, Total: total } });
   }
   return { generatedAt: nowMs, weeks, points };
 }
