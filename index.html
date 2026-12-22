@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Jira Spreadsheet Integrator v1.2</title>
+<title>Jira Spreadsheet Integrator v1.3</title>
 
 <!-- ExcelJS -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -410,7 +410,7 @@
 <!-- HEADER -->
 <header>
   <div class="header-logo"><i data-lucide="layout-dashboard"></i></div>
-  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v1.2</span>
+  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v1.3</span>
   <nav class="header-nav">
     <span>Projects</span>
     <span>Filters</span>
@@ -1105,7 +1105,7 @@
 </div>
 
 <footer>
-  <p>© 2026 Spreadsheet Mapper Pro • v1.2 • Built with Jira-style Precision • Runs entirely in your browser</p>
+  <p>© 2026 Spreadsheet Mapper Pro • v1.3 • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
 <script src="config.js"></script>
@@ -1447,6 +1447,322 @@ function summaryProjectLabel(projectName, issueSheetName) {
   const derived = String(issueSheetName || '').replace(/[_ ]*Jira[_ ]*Issue[_ ]*List\s*$/i, '').replace(/_/g, ' ').trim();
   return derived || 'Project';
 }
+// ====================================================
+// DYNAMIC STATUS LAYOUT OF THE SUMMARY PAGE
+// ====================================================
+// Every status-based table of the Summary page (By Total, By Priority, the pie tables, the Catalog × Status
+// tables, the P0/P1/P2 tables and the trend table) and the charts reading them are generated from the list of
+// statuses found in the Status column of the Issue List sheet. Nothing about the status names is fixed.
+const STATUS_CANON = ['create', 'in progress', 'fix proposed', 'verification'];
+const STATUS_CLOSED_RE = /^(closed|done|resolved|complete|completed|cancelled|canceled|rejected|abandoned|won't fix|wont fix)$/i;
+const STATUS_MAX = 7;                       // the pie tables have room for 7 rows; further statuses are folded into "Others"
+const STATUS_PALETTE = ['5B9BD5', 'ED7D31', 'A5A5A5', 'FFC000', '4472C4', '9E480E', '997300', '43682B', '264478', '636363'];   // (green 70AD47 is kept for the Total line)
+function isClosedStatus(n) { return STATUS_CLOSED_RE.test(String(n).trim()); }
+
+// entries: [{ name, count }] (any order) → ordered [{ name, key, other, members }]
+// Order: Create → In Progress → Fix Proposed → Verification, then other open statuses (most issues first),
+// then closed-type statuses last.
+function buildStatusList(entries, noFold) {
+  const seen = new Map();
+  (entries || []).forEach(e => {
+    const name = String(e.name == null ? '' : e.name).trim();
+    if (!name) return;
+    const k = name.toLowerCase();
+    if (!seen.has(k)) seen.set(k, { name, key: k, count: 0, other: false });
+    seen.get(k).count += (+e.count || 0);
+  });
+  let all = [...seen.values()];
+  if (!all.length) all = ['Create', 'In Progress', 'Fix Proposed', 'Verification', 'Closed'].map(n => ({ name: n, key: n.toLowerCase(), count: 0, other: false }));
+  const canon = STATUS_CANON.map(k => all.find(s => s.key === k)).filter(Boolean);
+  const closed = all.filter(s => isClosedStatus(s.name));
+  const rest = all.filter(s => !canon.includes(s) && !closed.includes(s)).sort((a, b) => b.count - a.count);
+  let open = canon.concat(rest);
+  if (!noFold && open.length + closed.length > STATUS_MAX) {
+    const keep = Math.max(1, STATUS_MAX - closed.length - 1);
+    const folded = open.slice(keep);
+    open = open.slice(0, keep).concat([{ name: 'Others', key: '\u0000others', count: folded.reduce((a, s) => a + s.count, 0), other: true, members: folded.map(s => s.name) }]);
+  }
+  return open.concat(closed).map(s => ({ name: s.name, key: s.key, other: !!s.other, members: s.members || [] }));
+}
+
+// ---- tiny worksheet model (rows → cells) so whole table regions can be rewritten ----
+function dynParseSheet(xml) {
+  const a = xml.indexOf('<sheetData>'), b = xml.indexOf('</sheetData>');
+  const rows = new Map(); const re = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g; let m; const body = xml.slice(a + 11, b);
+  while ((m = re.exec(body))) {
+    const n = +(m[1].match(/\br="(\d+)"/) || [])[1];
+    const cells = new Map(); const cre = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g; let c;
+    while ((c = cre.exec(m[2] || ''))) {
+      const ref = (c[1].match(/\br="([A-Z]+)\d+"/) || [])[1];
+      if (!ref) continue;
+      cells.set(colIndexOf(ref), { s: (c[1].match(/\bs="(\d+)"/) || [])[1], t: (c[1].match(/\bt="([^"]*)"/) || [])[1], body: c[2] || '' });
+    }
+    rows.set(n, { attrs: m[1].replace(/\br="\d+"/, '').trim(), cells });
+  }
+  return { head: xml.slice(0, a + 11), tail: xml.slice(b), rows };
+}
+function dynSerialize(model) {
+  const parts = [];
+  [...model.rows.keys()].sort((x, y) => x - y).forEach(n => {
+    const r = model.rows.get(n);
+    const cs = [...r.cells.keys()].sort((x, y) => x - y).map(ci => {
+      const c = r.cells.get(ci);
+      return '<c r="' + colLetter(ci) + n + '"' + (c.s !== undefined ? ' s="' + c.s + '"' : '') + (c.t ? ' t="' + c.t + '"' : '') + (c.body ? '>' + c.body + '</c>' : '/>');
+    }).join('');
+    parts.push('<row r="' + n + '"' + (r.attrs ? ' ' + r.attrs : '') + (cs ? '>' + cs + '</row>' : '/>'));
+  });
+  return model.head + parts.join('') + model.tail;
+}
+
+const cL = colLetter;                       // 0-based column index → letters
+function cellTextOf(c) { return c && c.body ? xmlAttrDecode([...c.body.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(x => x[1]).join('')) : ''; }
+
+// Rewrites the status tables of the bundled Summary sheet XML for the status list S. Returns { xml, layout }.
+function buildStatusSummarySheet(sheetXml, S) {
+  const N = S.length;
+  const model = dynParseSheet(sheetXml);
+  const rows = model.rows;
+  const R = (n) => { let r = rows.get(n); if (!r) { r = { attrs: 'ht="15.75" customHeight="1"', cells: new Map() }; rows.set(n, r); } return r; };
+  const get = (n, ci) => { const r = rows.get(n); return r ? r.cells.get(ci) : undefined; };
+  const sOf = (n, ci) => { const c = get(n, ci); return c ? c.s : undefined; };
+  const txt = (n, ci) => cellTextOf(get(n, ci));
+  const put = (n, ci, c) => R(n).cells.set(ci, c);
+  const str = (n, ci, text, s) => put(n, ci, { s, t: 'inlineStr', body: '<is><t xml:space="preserve">' + xmlTextEsc(text) + '</t></is>' });
+  const fml = (n, ci, f, s) => put(n, ci, { s, body: '<f>' + xmlTextEsc(f) + '</f>' });
+  const blank = (n, ci, s) => put(n, ci, { s, body: '' });
+  const reset = (r0, r1, c0, c1) => {            // blank the cells of a region, in the row's own filler style
+    for (let n = r0; n <= r1; n++) { const fill = sOf(n, 0); for (let ci = c0; ci <= c1; ci++) { if (get(n, ci) || fill !== undefined) blank(n, ci, fill); } }
+  };
+  const tcol = (j) => Math.min(j, 4);            // template column (0-based position among the 5 template statuses) for style lookup
+
+  // ---------- styles / texts captured from the template before anything is rewritten ----------
+  const st = {
+    hPri: sOf(65, 1), hSt: [0, 1, 2, 3, 4].map(k => sOf(65, 2 + 2 * k)), hPc: [0, 1, 2, 3, 4].map(k => sOf(65, 3 + 2 * k)), hTot: sOf(65, 12),
+    lab: [sOf(66, 1), sOf(67, 1), sOf(68, 1)], cnt: sOf(66, 2), pct: sOf(66, 3), tot: sOf(66, 12), note: sOf(66, 13),
+    tLab: sOf(69, 1), tCnt: sOf(69, 2), tPct: sOf(69, 3), b70: sOf(70, 1),
+    title: sOf(64, 1), titleMid: sOf(64, 2), pLab: [sOf(74, 1), sOf(75, 1), sOf(76, 1)]
+  };
+  const priLabels = [txt(66, 1), txt(67, 1), txt(68, 1)];
+  const notes1 = [txt(66, 13), txt(67, 13), txt(68, 13)], notes2 = [txt(74, 13), txt(75, 13), txt(76, 13)];
+  const title1 = txt(64, 1);
+  const PRI = ['P0', 'P1', 'P2'];
+  const named = S.filter(s => !s.other);
+  const crit = (j, hdrRef) => S[j].other
+    ? named.map(s => '__ISL__!$B:$B,"<>' + s.name.replace(/"/g, '""') + '"').join(',')
+    : '__ISL__!$B:$B,' + hdrRef;
+
+  // ---------- 1) By Total (rows 64-70) and 2) By Priority (rows 72-76) ----------
+  const T = 2 + 2 * N;                           // Total column
+  reset(64, 70, 1, Math.max(16, T + 2)); reset(73, 76, 1, Math.max(16, T + 2));
+  str(64, 1, title1, st.title); for (let ci = 2; ci <= 1 + 2 * N; ci++) blank(64, ci, st.titleMid);
+  const topTable = (hdrRow, firstRow, totRow, pctDen, labelStyles, notes) => {
+    str(hdrRow, 1, 'Priority', st.hPri);
+    S.forEach((s, j) => { str(hdrRow, 2 + 2 * j, s.name, st.hSt[tcol(j)]); str(hdrRow, 3 + 2 * j, '%', st.hPc[tcol(j)]); });
+    str(hdrRow, T, 'Total', st.hTot);
+    for (let i = 0; i < 3; i++) {
+      const r = firstRow + i;
+      str(r, 1, priLabels[i], labelStyles[i]);
+      S.forEach((s, j) => {
+        const cc = cL(2 + 2 * j);
+        fml(r, 2 + 2 * j, 'COUNTIFS(' + crit(j, cc + '$' + hdrRow) + ',__ISL__!$A:$A,"' + PRI[i] + '")', st.cnt);
+        fml(r, 3 + 2 * j, cc + r + '/' + pctDen(r), st.pct);
+      });
+      fml(r, T, S.map((s, j) => cL(2 + 2 * j) + r).join('+'), st.tot);
+      if (notes[i]) str(r, T + 1, notes[i], st.note);
+    }
+  };
+  topTable(65, 66, 69, () => '$B$70', st.lab, notes1);
+  // Total row of By Total
+  str(69, 1, 'Total', st.tLab);
+  S.forEach((s, j) => { const cc = cL(2 + 2 * j); fml(69, 2 + 2 * j, 'SUM(' + cc + '66:' + cc + '68)', st.tCnt); fml(69, 3 + 2 * j, cc + '69/$B$70', st.tPct); });
+  fml(69, T, S.map((s, j) => cL(2 + 2 * j) + '69').join('+'), st.tot);
+  fml(70, 1, cL(T) + '69', st.b70);
+  topTable(73, 74, 0, (r) => '$' + cL(T) + '$' + r, st.pLab, notes2);
+
+  // ---------- 3) pie tables (rows 79-86): one block per priority + Total ----------
+  const pieBlocks = [{ lab: 1, pct: 2, src: 74 }, { lab: 4, pct: 5, src: 75 }, { lab: 7, pct: 8, src: 76 }, { lab: 10, pct: 11, src: 69 }];
+  const pieHdr = pieBlocks.map(b => ({ t1: txt(79, b.lab), t2: txt(79, b.pct), s1: sOf(79, b.lab), s2: sOf(79, b.pct) }));
+  const pieLabS = sOf(80, 1), pieValS = sOf(80, 2);
+  const keepHdr = rows.get(79).cells;
+  reset(80, 86, 1, 11);
+  pieBlocks.forEach((b, k) => {
+    str(79, b.lab, pieHdr[k].t1, pieHdr[k].s1); str(79, b.pct, pieHdr[k].t2, pieHdr[k].s2);
+    S.forEach((s, j) => { fml(80 + j, b.lab, cL(2 + 2 * j) + '73', pieLabS); fml(80 + j, b.pct, cL(3 + 2 * j) + b.src, pieValS); });
+  });
+
+  // ---------- 4) Catalog × Status tables (rows 87-110) ----------
+  const s2 = N + 3;                              // first column of the P0+P1 table
+  const titleA = txt(87, 1), titleB = txt(87, 8);
+  const lab1 = [], lab2 = [];
+  for (let r = 89; r <= 109; r++) { lab1.push(txt(r, 1)); lab2.push(txt(r, 8)); }
+  const cs = { t0: sOf(87, 1), tm: sOf(87, 2), te: sOf(87, 6), gap: sOf(87, 7), lab: sOf(89, 1), h1: sOf(88, 2), h2: sOf(88, 9), cnt: sOf(89, 2), hLab: sOf(88, 1), gapB: sOf(89, 7), sumL: sOf(110, 1), sum: sOf(110, 2), sumLab: txt(110, 1) };
+  reset(87, 110, 1, Math.max(16, s2 + N + 1));
+  const titleRow = (r, c0, text) => { str(r, c0, text, cs.t0); for (let j = 1; j <= N; j++) blank(r, c0 + j, j === N ? cs.te : cs.tm); };
+  titleRow(87, 1, titleA); titleRow(87, s2, titleB); blank(87, 2 + N, cs.gap);
+  str(88, 1, 'Catalog', cs.hLab); str(88, s2, 'Catalog', cs.hLab); blank(88, 2 + N, cs.hLab);
+  S.forEach((s, j) => { str(88, 2 + j, s.name, cs.h1); str(88, s2 + 1 + j, s.name, cs.h2); });
+  for (let i = 0; i < 21; i++) {
+    const r = 89 + i;
+    str(r, 1, lab1[i], cs.lab); str(r, s2, lab2[i], cs.lab); blank(r, 2 + N, cs.gapB);
+    S.forEach((s, j) => {
+      const c1 = cL(2 + j), c2 = cL(s2 + 1 + j);
+      fml(r, 2 + j, 'COUNTIFS(' + crit(j, '$' + c1 + '$88') + ',__ISL__!$D:$D,$B' + r + ')', cs.cnt);
+      const k2 = crit(j, '$' + c2 + '$88') + ',__ISL__!$D:$D,$' + cL(s2) + r;
+      fml(r, s2 + 1 + j, 'COUNTIFS(' + k2 + ',__ISL__!$A:$A,"P0")+COUNTIFS(' + k2 + ',__ISL__!$A:$A,"P1")', cs.cnt);
+    });
+  }
+  str(110, 1, cs.sumLab, cs.sumL);
+  S.forEach((s, j) => { const c1 = cL(2 + j); fml(110, 2 + j, 'SUM(' + c1 + '89:' + c1 + '109)', cs.sum); });
+
+  // ---------- 5) P0 / P1 / P2 tables (open statuses; closed-type statuses are not shown) ----------
+  const O = S.map((s, j) => ({ s, j })).filter(x => !isClosedStatus(x.s.name));
+  const OS = O.length ? O : S.map((s, j) => ({ s, j }));
+  const M = OS.length;
+  const blocks = [
+    { title: 133, hdr: 134, d0: 135, d1: 153, sum: 154, p: 'P0' },
+    { title: 155, hdr: 156, d0: 157, d1: 171, sum: 172, p: 'P1' },
+    { title: 173, hdr: 174, d0: 175, d1: 194, sum: 195, p: 'P2' }
+  ];
+  const pcap = blocks.map(b => {
+    const labs = []; for (let r = b.d0; r <= b.d1; r++) labs.push({ t: txt(r, 2), sl: sOf(r, 2), sc: sOf(r, 3) });
+    return { title: txt(b.title, 2), t0: sOf(b.title, 2), tm: sOf(b.title, 3), te: sOf(b.title, 6), hl: sOf(b.hdr, 2), hs: sOf(b.hdr, 3), labs, sumS: sOf(b.sum, 3) };
+  });
+  blocks.forEach((b, bi) => {
+    const pc = pcap[bi];
+    reset(b.title, b.sum, 2, Math.max(9, 3 + M + 1));
+    str(b.title, 2, pc.title, pc.t0); for (let k = 1; k <= M; k++) blank(b.title, 2 + k, k === M ? pc.te : pc.tm);
+    str(b.hdr, 2, 'Catalog', pc.hl);
+    OS.forEach((x, k) => str(b.hdr, 3 + k, x.s.name, pc.hs));
+    pc.labs.forEach((lb, i) => {
+      const r = b.d0 + i;
+      str(r, 2, lb.t, lb.sl);
+      OS.forEach((x, k) => fml(r, 3 + k, 'COUNTIFS(' + crit(x.j, '$' + cL(3 + k) + '$' + b.hdr) + ',__ISL__!$D:$D,$C' + r + ',__ISL__!$A:$A,"' + b.p + '")', lb.sc));
+    });
+    OS.forEach((x, k) => { const c = cL(3 + k); fml(b.sum, 3 + k, 'SUM(' + c + b.hdr + ':' + c + b.d1 + ')', pc.sumS); });
+  });
+
+  // ---------- 6) trend table (rows 197-230): four blocks of N + 2 columns ----------
+  const w = N + 2;
+  const sb = (b) => 1 + b * w;
+  const tcap = {
+    title: [txt(197, 1), txt(197, 8), txt(197, 15), txt(197, 22)], ts: sOf(197, 1), tm: sOf(197, 2),
+    dateH: sOf(198, 1), stH: sOf(198, 2), totH: sOf(198, 7), todayS: sOf(199, 1), cS: sOf(199, 2), cLast: sOf(199, 6), tS: sOf(199, 7),
+    dS: sOf(200, 1), tbS: sOf(200, 23)
+  };
+  const todayLabel = txt(199, 1) || 'Today';
+  reset(197, 230, 1, Math.max(28, 4 * w + 1));
+  for (let b = 0; b < 4; b++) {
+    const c0 = sb(b);
+    str(197, c0, tcap.title[b], tcap.ts); for (let j = 1; j < w; j++) blank(197, c0 + j, tcap.tm);
+    str(198, c0, 'Date', tcap.dateH);
+    S.forEach((s, j) => str(198, c0 + 1 + j, s.name, tcap.stH));
+    str(198, c0 + 1 + N, 'Total', tcap.totH);
+    str(199, c0, todayLabel, tcap.todayS);
+    S.forEach((s, j) => {
+      const sty = b === 3 ? tcap.tbS : (j === N - 1 ? tcap.cLast : tcap.cS);
+      if (b < 3) fml(199, c0 + 1 + j, cL(2 + 2 * j) + (66 + b), sty);
+      else fml(199, c0 + 1 + j, [0, 1, 2].map(k => cL(sb(k) + 1 + j) + '199').join('+'), sty);
+    });
+    fml(199, c0 + 1 + N, 'SUM(' + cL(c0 + 1) + '199:' + cL(c0 + N) + '199)', tcap.tS);
+    for (let r = 200; r <= 230; r++) {
+      blank(r, c0, tcap.dS);
+      S.forEach((s, j) => blank(r, c0 + 1 + j, b === 3 ? tcap.tbS : (j === N - 1 ? tcap.cLast : tcap.cS)));
+      blank(r, c0 + 1 + N, tcap.tS);
+    }
+  }
+
+  // ---------- merged title cells ----------
+  let tail = model.tail.replace(/<mergeCells[\s\S]*?<\/mergeCells>/, () => {
+    const m = ['B64:' + cL(1 + 2 * N) + '64', 'B87:' + cL(1 + N) + '87', cL(s2) + '87:' + cL(s2 + N) + '87'];
+    blocks.forEach(b => m.push('C' + b.title + ':' + cL(2 + M) + b.title));
+    return '<mergeCells count="' + m.length + '">' + m.map(x => '<mergeCell ref="' + x + '"/>').join('') + '</mergeCells>';
+  });
+  model.tail = tail;
+  return { xml: dynSerialize(model), layout: { N, T, s2, M, w, OS: OS.map(x => x.j) } };
+}
+
+// Charts of the bundle → charts for the status list (bar/line series and pie points follow the statuses)
+function buildStatusSummaryCharts(i, c, S, lay) {
+  const N = S.length;
+  const colorOf = (j) => STATUS_PALETTE[j % STATUS_PALETTE.length];
+  const sersOf = (x) => x.match(/<c:ser>[\s\S]*?<\/c:ser>/g) || [];
+  const putSers = (x, list) => { const a = x.indexOf('<c:ser>'), b = x.lastIndexOf('</c:ser>') + 8; return x.slice(0, a) + list.join('') + x.slice(b); };
+  const dropExt = (ser) => ser.replace(/<c:extLst><c:ext uri="\{C3380CC4[\s\S]*?<\/c:extLst>(?=<\/c:ser>)/, '');
+  const mainColor = (ser) => (ser.match(/srgbClr val="([0-9A-Fa-f]{6})"/) || [])[1];
+  const recolor = (ser, to) => { const from = mainColor(ser); return from ? ser.split('srgbClr val="' + from + '"').join('srgbClr val="' + to + '"') : ser; };
+  const retag = (ser, j, name) => ser.replace(/<c:idx val="\d+"\/><c:order val="\d+"\/>/, '<c:idx val="' + j + '"/><c:order val="' + j + '"/>')
+    .replace(/<c:tx><c:v>[\s\S]*?<\/c:v><\/c:tx>/, () => '<c:tx><c:v>' + xmlTextEsc(name) + '</c:v></c:tx>');
+  const setRef = (ser, tag, ref) => ser.replace(new RegExp('(<c:' + tag + '>[\\s\\S]*?<c:f>)[^<]*(</c:f>)'), (m, a, b) => a + ref + b);
+  const rng = (col, r0, r1) => 'Summary!$' + cL(col) + '$' + r0 + ':$' + cL(col) + '$' + r1;
+
+  const pie = { 1: [1, 2, 74, 2], 2: [4, 5, 75, 5], 3: [7, 8, 76, 8], 14: [10, 11, 69, 11] }[i];
+  if (pie) {
+    let ser = sersOf(c)[0];
+    const dpts = ser.match(/<c:dPt>[\s\S]*?<\/c:dPt>/g) || [];
+    const a = ser.indexOf(dpts[0]), b = ser.lastIndexOf(dpts[dpts.length - 1]) + dpts[dpts.length - 1].length;
+    const newD = S.map((s, j) => recolor(dpts[Math.min(j, dpts.length - 1)], colorOf(j)).replace(/<c:idx val="\d+"\/>/, '<c:idx val="' + j + '"/>').replace(/<c:extLst>[\s\S]*?<\/c:extLst>/, '')).join('');
+    ser = ser.slice(0, a) + newD + ser.slice(b);
+    ser = setRef(ser, 'cat', rng(pie[0], 80, 79 + N)); ser = setRef(ser, 'val', rng(pie[1], 80, 79 + N));
+    ser = ser.replace(/(<c:tx><c:strRef><c:f>)[^<]*(<\/c:f>)/, (m, x, y) => x + 'Summary!$' + cL(pie[1]) + '$79' + y);
+    return putSers(c, [dropExt(ser)]);
+  }
+  const bar = { 6: { cat: 1, v0: 2, r0: 89, r1: 109, idx: S.map((s, j) => j) }, 7: { cat: lay.s2, v0: lay.s2 + 1, r0: 89, r1: 109, idx: S.map((s, j) => j) },
+    8: { cat: 2, v0: 3, r0: 135, r1: 153, idx: lay.OS }, 9: { cat: 2, v0: 3, r0: 157, r1: 171, idx: lay.OS }, 11: { cat: 2, v0: 3, r0: 175, r1: 194, idx: lay.OS } }[i];
+  if (bar) {
+    const t = sersOf(c);
+    const list = bar.idx.map((j, k) => {
+      let ser = dropExt(t[Math.min(k, t.length - 1)]);
+      ser = recolor(ser, colorOf(j)); ser = retag(ser, k, S[j].name);
+      ser = setRef(ser, 'cat', rng(bar.cat, bar.r0, bar.r1)); ser = setRef(ser, 'val', rng(bar.v0 + k, bar.r0, bar.r1));
+      return ser;
+    });
+    return putSers(c, list);
+  }
+  const line = { 4: 0, 5: 1, 12: 2, 13: 3, 10: 1 }[i];
+  if (line !== undefined) {
+    const sb = 1 + line * lay.w;
+    const t = sersOf(c).map(dropExt);
+    let list;
+    if (i === 10) {
+      const k = Math.max(0, S.findIndex(s => s.key === 'in progress'));
+      list = [setRef(setRef(recolor(retag(t[0], 0, S[k].name), colorOf(k)), 'cat', rng(sb, 199, 199)), 'val', rng(sb + 1 + k, 199, 199))];
+    } else {
+      list = S.map((s, j) => {
+        let ser = recolor(retag(t[Math.min(j, 4)], j, s.name), colorOf(j));
+        return setRef(setRef(ser, 'cat', rng(sb, 199, 199)), 'val', rng(sb + 1 + j, 199, 199));
+      });
+      const tot = t[t.length - 1];
+      list.push(setRef(setRef(retag(tot, N, 'Total'), 'cat', rng(sb, 199, 199)), 'val', rng(sb + 1 + N, 199, 199)));
+    }
+    return putSers(c, list).replace(/<c:max val="[\d.]+"\/>/g, '');
+  }
+  return c;
+}
+
+// Status values (with counts) of the Issue List sheet's Status column, in order of first appearance
+async function readIssueStatusCounts(zip, sheetName) {
+  const path = await sheetPathByName(zip, sheetName);
+  if (!path) return [];
+  const sst = await loadSst(zip);
+  const { rows } = parseSheetRows(await zip.file(path).async('string'));
+  const hdrRow = rows.find(r => r.n === 1);
+  if (!hdrRow) return [];
+  let sCol = null;
+  parseCells(hdrRow.inner).forEach(c => { if (cellValueText(c, sst).trim().toLowerCase() === 'status') sCol = c.col; });
+  if (!sCol) return [];
+  const order = [], cnt = new Map();
+  rows.forEach(r => {
+    if (r.n < 2) return;
+    const c = parseCells(r.inner).find(x => x.col === sCol);
+    const v = c ? cellValueText(c, sst).trim() : '';
+    if (!v) return;
+    const k = v.toLowerCase();
+    if (!cnt.has(k)) { cnt.set(k, { name: v, count: 0 }); order.push(k); }
+    cnt.get(k).count++;
+  });
+  return order.map(k => cnt.get(k));
+}
+
 async function ensureSummarySheet(buffer, issueSheetName, projectName) {
   const zip = await JSZip.loadAsync(buffer);
   let wbXml = await zip.file('xl/workbook.xml').async('string');
@@ -1479,6 +1795,8 @@ async function ensureSummarySheet(buffer, issueSheetName, projectName) {
   }
   const projLabel = xmlTextEsc(summaryProjectLabel(projectName, issueSheetName));
   const sheetRef = "'" + xmlTextEsc(String(issueSheetName).replace(/'/g, "''")) + "'";
+  let S;
+  try { S = buildStatusList(await readIssueStatusCounts(zip, issueSheetName)); } catch (e) { console.warn('status list failed', e); S = buildStatusList([]); }
 
   // styles
   const styles = await mergeSummaryStyles(await zip.file('xl/styles.xml').async('string'), await bundle.file('styles.xml').async('string'));
@@ -1487,6 +1805,8 @@ async function ensureSummarySheet(buffer, issueSheetName, projectName) {
 
   // sheet xml: formula target + style ids
   let sx = (await bundle.file('sheet.xml').async('string')).replace(/San Miguel/g, () => projLabel);
+  const dyn = buildStatusSummarySheet(sx, S);   // every status table follows the statuses of the Issue List
+  sx = dyn.xml;
   sx = sx.replace(/__ISL__!\$([ABD]):\$\1/g, (m, c) => sheetRef + '!$' + (c === 'A' ? letters.priority : c === 'B' ? letters.status : letters.labels) + ':$' + (c === 'A' ? letters.priority : c === 'B' ? letters.status : letters.labels));
   sx = sx.replace(/__ISL__/g, sheetRef);
   sx = sx.replace(/(<c\b[^>]*?\bs=")(\d+)(")/g, (m, a, n, b) => a + (+n + xo) + b)
@@ -1502,7 +1822,7 @@ async function ensureSummarySheet(buffer, issueSheetName, projectName) {
   const chartMap = {};
   for (let i = 1; i <= 14; i++) {
     chartMap[i] = chartN + i;
-    zip.file('xl/charts/chart' + (chartN + i) + '.xml', (await bundle.file('chart' + i + '.xml').async('string')).replace(/San Miguel/g, () => projLabel));
+    zip.file('xl/charts/chart' + (chartN + i) + '.xml', buildStatusSummaryCharts(i, (await bundle.file('chart' + i + '.xml').async('string')).replace(/San Miguel/g, () => projLabel), S, dyn.layout));
     ctXml = ctXml.replace('</Types>', '<Override PartName="/xl/charts/chart' + (chartN + i) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/></Types>');
   }
   drawRels = drawRels.replace(/\.\.\/charts\/chart(\d+)\.xml/g, (m, n) => '../charts/chart' + chartMap[+n] + '.xml');
@@ -1547,7 +1867,6 @@ async function ensureSummarySheet(buffer, issueSheetName, projectName) {
 // live "Today" row. Blocks (7 columns each): P0 = B–H, P1 = I–O, P2 = P–V, Total = W–AC.
 // A snapshot is written where the Today row is, and Today moves one row down. Existing rows are never
 // changed; only a second sync on the same calendar day refreshes that day's own row instead of duplicating it.
-const TREND_STATUSES = ['create', 'in progress', 'fix proposed', 'verification', 'closed'];
 
 function excelSerialToday() {
   const d = new Date();
@@ -1608,7 +1927,7 @@ function translateFormula(f, dRow, dCol) {
   });
 }
 
-// { 'P0': [create, in progress, fix proposed, verification, closed], 'P1': [...], 'P2': [...] } of an Issue List sheet
+// { P0: { 'create': n, 'in progress': n, ... }, P1: {...}, P2: {...} } of an Issue List sheet (status names lower-cased)
 async function countIssuesByPriority(zip, sheetName) {
   const path = await sheetPathByName(zip, sheetName);
   if (!path) throw new Error('Issue List sheet "' + sheetName + '" not found');
@@ -1619,13 +1938,12 @@ async function countIssuesByPriority(zip, sheetName) {
   let pCol = null, sCol = null;
   parseCells(hdrRow.inner).forEach(c => { const t = cellValueText(c, sst).trim().toLowerCase(); if (t === 'priority') pCol = c.col; else if (t === 'status') sCol = c.col; });
   if (!pCol || !sCol) throw new Error('Issue List needs Priority and Status columns');
-  const out = { P0: [0,0,0,0,0], P1: [0,0,0,0,0], P2: [0,0,0,0,0] };
+  const out = { P0: {}, P1: {}, P2: {} };
   rows.forEach(r => {
     if (r.n < 2) return;
-    let p = '', s = '';
-    parseCells(r.inner).forEach(c => { if (c.col === pCol) p = cellValueText(c, sst).trim().toUpperCase(); else if (c.col === sCol) s = cellValueText(c, sst).trim().toLowerCase(); });
-    const k = TREND_STATUSES.indexOf(s);
-    if (out[p] && k >= 0) out[p][k]++;
+    let p = '', st = '';
+    parseCells(r.inner).forEach(c => { if (c.col === pCol) p = cellValueText(c, sst).trim().toUpperCase(); else if (c.col === sCol) st = cellValueText(c, sst).trim().toLowerCase(); });
+    if (out[p] && st) out[p][st] = (out[p][st] || 0) + 1;
   });
   return out;
 }
@@ -1667,8 +1985,33 @@ function applyTrendSnapshot(xml, sst, counts, serial) {
     return xmlAttrDecode(m[2] || '');
   };
 
-  // columns of the table
-  const allCols = []; for (let i = 1; i <= 28; i++) allCols.push(colLetter(i)); // B..AC
+  // blocks of the table come from its header row: "Date, <status…>, Total" repeated for P0, P1, P2 and Total
+  let hdr = null;
+  for (let n = N - 1; n >= Math.max(1, N - 400); n--) {
+    const r = byN.get(n); if (!r) continue;
+    const b = parseCells(r.inner).find(c => c.col === 'B');
+    if (b && cellValueText(b, sst).trim().toLowerCase() === 'date') { hdr = r; break; }
+  }
+  if (!hdr) throw new Error('trend table header ("Date") not found on the Summary page');
+  const blocks = [];
+  { let cur = null;
+    parseCells(hdr.inner).forEach(c => {
+      const t = cellValueText(c, sst).trim();
+      if (!t) return;
+      if (t.toLowerCase() === 'date') { cur = { s: colNum(c.col) - 1, names: [], k: ['P0', 'P1', 'P2', null][blocks.length] }; blocks.push(cur); }
+      else if (cur && t.toLowerCase() === 'total') { cur.total = colNum(c.col) - 1; cur = null; }
+      else if (cur) cur.names.push(t);
+    }); }
+  if (blocks.length < 3 || blocks.some(b => b.total === undefined)) throw new Error('trend table header not recognised');
+  const lastCol = blocks[blocks.length - 1].total + 1;     // 1-based
+  const valueFor = (k, name) => {
+    const m = counts[k] || {}; const key = name.toLowerCase();
+    if (key === 'others') {
+      const listed = new Set(blocks[0].names.map(x => x.toLowerCase()));
+      return Object.keys(m).filter(x => !listed.has(x)).reduce((a, x) => a + m[x], 0);
+    }
+    return m[key] || 0;
+  };
   const styleRow = sameDay ? prevCells : (!prevIsHeader ? prevCells : (byN.get(N + 1) ? parseCells(byN.get(N + 1).inner) : []));
   const sMap = {}; styleRow.forEach(c => { sMap[c.col] = styleOf(c); });
   const mk = (col, row, body, t) => {
@@ -1677,15 +2020,14 @@ function applyTrendSnapshot(xml, sst, counts, serial) {
   const snapRow = (n) => {
     const cells = [];
     if (sMap['A'] !== undefined) cells.push(mk('A', n, ''));
-    const blocks = [{ s: 1, k: 'P0' }, { s: 8, k: 'P1' }, { s: 15, k: 'P2' }, { s: 22, k: null }];
     blocks.forEach(bk => {
       cells.push(mk(colLetter(bk.s), n, '<v>' + serial + '</v>'));
-      for (let j = 0; j < 5; j++) {
+      bk.names.forEach((nm, j) => {
         const col = colLetter(bk.s + 1 + j);
-        if (bk.k) cells.push(mk(col, n, '<v>' + counts[bk.k][j] + '</v>'));
-        else cells.push(mk(col, n, '<f>' + colLetter(2 + j) + n + '+' + colLetter(9 + j) + n + '+' + colLetter(16 + j) + n + '</f>'));
-      }
-      cells.push(mk(colLetter(bk.s + 6), n, '<f>SUM(' + colLetter(bk.s + 1) + n + ':' + colLetter(bk.s + 5) + n + ')</f>'));
+        if (bk.k) cells.push(mk(col, n, '<v>' + valueFor(bk.k, nm) + '</v>'));
+        else cells.push(mk(col, n, '<f>' + [0, 1, 2].map(q => colLetter(blocks[q].s + 1 + j) + n).join('+') + '</f>'));
+      });
+      cells.push(mk(colLetter(bk.total), n, '<f>SUM(' + colLetter(bk.s + 1) + n + ':' + colLetter(bk.s + bk.names.length) + n + ')</f>'));
     });
     return cells.join('');
   };
@@ -1698,7 +2040,7 @@ function applyTrendSnapshot(xml, sst, counts, serial) {
     // the Today row moves one row down; its own-row formulas follow it
     const nextRow = byN.get(N + 1);
     if (nextRow) {
-      const bad = parseCells(nextRow.inner).filter(c => colNum(c.col) >= 2 && colNum(c.col) <= 29 && !cellIsEmpty(c));
+      const bad = parseCells(nextRow.inner).filter(c => colNum(c.col) >= 2 && colNum(c.col) <= lastCol + 1 && !cellIsEmpty(c));
       if (bad.length) throw new Error('no free row under the "Today" row of the trend table');
     }
     const moved = parseCells(today.inner).map(c => {
@@ -1981,7 +2323,7 @@ async function processSpreadsheet() {
     let withSummary = await ensureSummarySheet(rawBuffer, targetSheetName, projectName);
     try {
       // 10 weeks of weekly history (Jira only) fill the trend table before today's row
-      const hist = (dataSheet.trend ? dataSheet.trend.points.slice(0, -1) : []).map(pt => ({ serial: pt.serial, counts: pt.counts }));
+      const hist = (dataSheet.trend ? dataSheet.trend.points.slice(0, -1) : []).map(pt => ({ serial: pt.serial, counts: pt.byKey }));
       withSummary = await updateSummaryTrend(withSummary.buffer, targetSheetName, hist);
     }
     catch (trendErr) { console.warn('Summary trend table failed:', trendErr); }
@@ -2411,19 +2753,21 @@ function buildBarChart(dd, canvasId, existingChart) {
 // For every issue: its status and priority at a past moment = the value after the last change before that
 // moment (or the value before the first change if the moment is earlier). Issues created later are skipped.
 const TREND_PRIOS = ['P0', 'P1', 'P2'];
-const TREND_STATUS_LABELS = ['Create', 'In Progress', 'Fix Proposed', 'Verification', 'Closed'];
 function buildJiraTrend(issues, changesByKey, nowMs, weeks = 10) {
   const DAY = 86400000;
+  const seen = new Map();                       // every status name met now or in the history
+  const note = (name, add) => { const n = String(name || '').trim(); if (!n) return; const k = n.toLowerCase(); if (!seen.has(k)) seen.set(k, { name: n, count: 0 }); seen.get(k).count += add; };
   const per = issues.map(issue => {
     const f = issue.fields || {};
     const ch = (changesByKey.get(issue.key) || []).slice().sort((a, b) => a.t - b.t);
-    const track = (field, current) => {
-      const list = ch.filter(c => c.field === field);
-      return { list, current: current || '' };
-    };
+    note(f.status && f.status.name, 1);
+    ch.filter(c => c.field === 'status').forEach(c => { note(c.from, 0); note(c.to, 0); });
+    const track = (field, current) => ({ list: ch.filter(c => c.field === field), current: current || '' });
     return { created: f.created ? new Date(f.created).getTime() : 0,
              st: track('status', f.status && f.status.name), pr: track('priority', f.priority && f.priority.name) };
   });
+  const statuses = buildStatusList([...seen.values()], true);
+  const keyIdx = new Map(statuses.map((s, j) => [s.key, j]));
   const valueAt = (tr, T) => {
     if (!tr.list.length) return tr.current;
     let v = null;
@@ -2433,23 +2777,25 @@ function buildJiraTrend(issues, changesByKey, nowMs, weeks = 10) {
   const points = [];
   for (let k = weeks; k >= 0; k--) {
     const T = nowMs - k * 7 * DAY;
-    const counts = { P0: [0,0,0,0,0], P1: [0,0,0,0,0], P2: [0,0,0,0,0] };
+    const counts = { P0: statuses.map(() => 0), P1: statuses.map(() => 0), P2: statuses.map(() => 0) };
     per.forEach(it => {
       if (it.created > T) return;
       const p = String(valueAt(it.pr, T)).trim().toUpperCase();
-      const s = TREND_STATUSES.indexOf(String(valueAt(it.st, T)).trim().toLowerCase());
-      if (counts[p] && s >= 0) counts[p][s]++;
+      const s = keyIdx.get(String(valueAt(it.st, T)).trim().toLowerCase());
+      if (counts[p] && s !== undefined) counts[p][s]++;
     });
     const d = new Date(T);
     const label = k === 0 ? 'Today' : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-    const total = [0,1,2,3,4].map(j => counts.P0[j] + counts.P1[j] + counts.P2[j]);
+    const total = statuses.map((_, j) => counts.P0[j] + counts.P1[j] + counts.P2[j]);
     const serial = Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / DAY);
-    points.push({ label, serial, counts: { P0: counts.P0, P1: counts.P1, P2: counts.P2, Total: total } });
+    const byKey = {};
+    TREND_PRIOS.forEach(pk => { byKey[pk] = {}; statuses.forEach((s, j) => { byKey[pk][s.key] = counts[pk][j]; }); });
+    points.push({ label, serial, counts: { P0: counts.P0, P1: counts.P1, P2: counts.P2, Total: total }, byKey });
   }
-  return { generatedAt: nowMs, weeks, points };
+  return { generatedAt: nowMs, weeks, statuses: statuses.map(s => s.name), points };
 }
 
-const TREND_SERIES_COLORS = ['#5B9BD5', '#ED7D31', '#A5A5A5', '#FFC000', '#4472C4', '#70AD47'];
+const trendColor = (i) => i < 0 ? '#70AD47' : '#' + STATUS_PALETTE[i % STATUS_PALETTE.length];
 // keeps the legend clear of the plot area: widen its box, then slide it right by the same amount
 const trendLegendGapPlugin = {
   id: 'trendLegendGap',
@@ -2498,12 +2844,12 @@ function buildTrendCharts(dd, gridId, prefix, store) {
                      '<div style="height:300px;position:relative;"><canvas id="' + prefix + '-' + k + '"></canvas></div>';
     grid.appendChild(card);
     const labels = dd.trend.points.map(p => p.label);
-    const series = TREND_STATUS_LABELS.map((name, j) => ({ name, data: dd.trend.points.map(p => p.counts[k][j]) }));
+    const series = dd.trend.statuses.map((name, j) => ({ name, data: dd.trend.points.map(p => p.counts[k][j]) }));
     series.push({ name: 'Total', data: dd.trend.points.map(p => p.counts[k].reduce((a, b) => a + b, 0)) });
     const chart = new Chart(document.getElementById(prefix + '-' + k).getContext('2d'), {
       type: 'line',
       data: { labels, datasets: series.map((s, i) => ({
-        label: s.name, data: s.data, borderColor: TREND_SERIES_COLORS[i], backgroundColor: TREND_SERIES_COLORS[i],
+        label: s.name, data: s.data, borderColor: trendColor(s.name === 'Total' && i === series.length - 1 ? -1 : i), backgroundColor: trendColor(s.name === 'Total' && i === series.length - 1 ? -1 : i),
         borderWidth: 2, pointRadius: 3, tension: 0
       })) },
       plugins: [trendLabelPlugin, trendLegendGapPlugin],
