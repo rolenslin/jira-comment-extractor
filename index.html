@@ -271,6 +271,18 @@
   .dashboard-subtitle { font-size: 13px; color: var(--jira-text-muted); }
   .dash-header-row { display: flex; align-items: center; margin-bottom: 24px; }
 
+
+  /* soft chart style */
+  .soft-card { border-radius: 16px !important; border: 1px solid #EEF0F3 !important; box-shadow: 0 2px 10px rgba(15,23,42,.05) !important; padding: 18px 20px !important; }
+  .pie-head { display:flex; align-items:center; justify-content:center; gap:10px; margin-bottom:6px; }
+  .pri-badge { padding:3px 16px; border-radius:999px; border:1px solid; font-weight:700; font-size:14px; }
+  .pie-issues { color:#6B7280; font-size:13px; }
+  .pie-legend { margin-top:10px; display:flex; flex-direction:column; gap:7px; }
+  .pie-legend-row { display:flex; align-items:center; gap:8px; font-size:13px; color:#374151; }
+  .pie-dot { width:10px; height:10px; border-radius:50%; flex:none; }
+  .pie-name { flex:1; }
+  .pie-val b { font-weight:500; color:#111827; }
+  .pie-pct { color:#6B7280; }
   .chart-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-bottom: 24px; }
   @media (max-width: 900px) { .chart-grid { grid-template-columns: 1fr; } }
   .chart-card {
@@ -1442,6 +1454,16 @@ async function processSpreadsheet() {
       row.commit();
     });
 
+    // Readable column widths + frozen header
+    const WIDTHS = { 'priority':10, 'status':14, 'issue key':15, 'labels':20, 'issue subject':55,
+      'latest update':45, 'severity':12, 'build gating':14, 'eta':12, 'due date':13,
+      'assignee':18, 'issue id':12 };
+    refSheet.headers.forEach((header, ci) => {
+      const lh = header.trim().toLowerCase();
+      ws.getColumn(ci + 1).width = commentKeywords.some(k => lh.includes(k)) ? 90 : (WIDTHS[lh] || 18);
+    });
+    ws.views = [{ state:'frozen', ySplit:1 }];
+
     // Build dashboard data
     if (priorityIdx !== -1 && statusIdx !== -1) {
       // P0-P2 first, then any other priority actually present (Medium, High, ...) so no
@@ -1749,7 +1771,31 @@ function addDashboardSheet(workbook, dd) {
 // ====================================================
 // SHARED CHART RENDER HELPER
 // ====================================================
-// Draws "NN%" (and the count) on every doughnut slice; tiny slices get their label just outside the ring.
+// ---- soft status palette (same status = same colour everywhere) ----
+const STATUS_COLORS = {
+  'verification':'#FCCB14', 'closed':'#4472C4', 'fix proposed':'#9CA3AF',
+  'in progress':'#F97316', 'create':'#A3D977', 'reopened':'#F87171',
+  'open':'#60A5FA', 'resolved':'#34D399', 'done':'#34D399', 'to do':'#CBD5E1'
+};
+const FALLBACK_COLORS = ['#818CF8','#2DD4BF','#F9A8D4','#A78BFA','#FDBA74','#94A3B8'];
+const _fbMap = {};
+function statusColor(name) {
+  const k = String(name||'').trim().toLowerCase();
+  if (STATUS_COLORS[k]) return STATUS_COLORS[k];
+  if (!_fbMap[k]) _fbMap[k] = FALLBACK_COLORS[Object.keys(_fbMap).length % FALLBACK_COLORS.length];
+  return _fbMap[k];
+}
+function priBadgeStyle(pri) {
+  const k = String(pri).trim().toUpperCase();
+  if (k === 'P0') return 'background:#FEE2E2;color:#DC2626;border-color:#FECACA;';
+  if (k === 'P1') return 'background:#FFEDD5;color:#EA580C;border-color:#FED7AA;';
+  if (k === 'P2') return 'background:#FEF9C3;color:#CA8A04;border-color:#FEF08A;';
+  if (k === 'P3') return 'background:#DCFCE7;color:#16A34A;border-color:#BBF7D0;';
+  return 'background:#E0E7FF;color:#4F46E5;border-color:#C7D2FE;';
+}
+function escHtml(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+// Percentage on each big doughnut slice (the full list with counts is shown beside/below the chart)
 const pctLabelPlugin = {
   id: 'pctLabels',
   afterDatasetsDraw(chart) {
@@ -1759,29 +1805,53 @@ const pctLabelPlugin = {
     if (!total) return;
     const ctx = chart.ctx;
     ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = 'bold 11px sans-serif';
     meta.data.forEach((arc, i) => {
       const v = data[i];
-      if (!v || !arc || arc.hidden) return;
+      if (!v || !arc) return;
       const pct = v / total * 100;
-      const txt = (pct < 1 ? pct.toFixed(1) : Math.round(pct)) + '%';
+      if (pct < 6) return;
       const mid = (arc.startAngle + arc.endAngle) / 2;
-      const big = pct >= 8;
-      const r = big ? (arc.innerRadius + arc.outerRadius) / 2 : arc.outerRadius + 9;
-      const x = arc.x + Math.cos(mid) * r, y = arc.y + Math.sin(mid) * r;
-      ctx.fillStyle = big ? '#fff' : '#172B4D';
-      ctx.font = 'bold ' + (big ? 12 : 11) + 'px sans-serif';
-      if (big) {
-        ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 3;
-        ctx.fillText(txt, x, y - 6);
-        ctx.font = '10px sans-serif';
-        ctx.fillText('(' + v + ')', x, y + 7);
-      } else {
-        ctx.shadowBlur = 0;
-        ctx.fillText(txt, x, y);
-      }
+      const r = (arc.innerRadius + arc.outerRadius) / 2;
+      ctx.fillStyle = '#1F2937';
+      ctx.fillText(Math.round(pct) + '%', arc.x + Math.cos(mid) * r, arc.y + Math.sin(mid) * r);
     });
+    ctx.restore();
+  }
+};
+
+// Count + percent inside every stacked bar segment, total on top
+const barLabelPlugin = {
+  id: 'barLabels',
+  afterDatasetsDraw(chart) {
+    const ctx = chart.ctx;
+    const dsets = chart.data.datasets;
+    const n = chart.data.labels.length;
+    const totals = Array.from({length:n}, (_, i) => dsets.reduce((a, d, di) => a + (chart.isDatasetVisible(di) ? (d.data[i]||0) : 0), 0));
+    ctx.save();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    dsets.forEach((d, di) => {
+      if (!chart.isDatasetVisible(di)) return;
+      chart.getDatasetMeta(di).data.forEach((bar, i) => {
+        const v = d.data[i];
+        if (!v || !totals[i]) return;
+        const hgt = Math.abs(bar.base - bar.y);
+        const txt = v + ' (' + Math.round(v / totals[i] * 100) + '%)';
+        ctx.font = '10px sans-serif';
+        if (hgt < 13 || bar.width < ctx.measureText(txt).width + 4) return;
+        ctx.fillStyle = '#1F2937';
+        ctx.fillText(txt, bar.x, (bar.y + bar.base) / 2);
+      });
+    });
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillStyle = '#374151';
+    const lastVis = dsets.map((_, i) => i).filter(i => chart.isDatasetVisible(i)).pop();
+    if (lastVis !== undefined) {
+      chart.getDatasetMeta(lastVis).data.forEach((bar, i) => {
+        if (totals[i]) ctx.fillText(String(totals[i]), bar.x, bar.y - 9);
+      });
+    }
     ctx.restore();
   }
 };
@@ -1792,32 +1862,42 @@ function buildPieCharts(dd, gridId, prefix, chartStore) {
   const pieGrid = document.getElementById(gridId);
   pieGrid.innerHTML = '';
   dd.priorityStatus.forEach((ps, idx) => {
+    const total = ps.data.reduce((a, d) => a + d.value, 0);
+    const sorted = ps.data.slice().sort((a, b) => b.value - a.value);
     const card = document.createElement('div');
-    card.className = 'chart-card';
-    card.innerHTML = `
-      <div class="chart-card-title">
-        <i data-lucide="pie-chart"></i>
-        ${ps.priority} Status Distribution
-      </div>
-      <div style="height:220px;position:relative;">
-        <canvas id="${prefix}-${idx}"></canvas>
+    card.className = 'chart-card soft-card';
+    const rows = sorted.map(d => {
+      const pct = total ? Math.round(d.value / total * 100) : 0;
+      return `<div class="pie-legend-row">
+        <span class="pie-dot" style="background:${statusColor(d.name)}"></span>
+        <span class="pie-name">${escHtml(d.name)}</span>
+        <span class="pie-val"><b>${d.value}</b> <span class="pie-pct">(${pct}%)</span></span>
       </div>`;
+    }).join('');
+    card.innerHTML = `
+      <div class="pie-head">
+        <span class="pri-badge" style="${priBadgeStyle(ps.priority)}">${escHtml(ps.priority)}</span>
+        <span class="pie-issues">${total} issues</span>
+      </div>
+      <div style="height:190px;position:relative;">
+        <canvas id="${prefix}-${idx}"></canvas>
+      </div>
+      <div class="pie-legend">${rows}</div>`;
     pieGrid.appendChild(card);
-    lucide.createIcons();
     const ctx = document.getElementById(`${prefix}-${idx}`).getContext('2d');
     const chart = new Chart(ctx, {
       type: 'doughnut',
       data: {
-        labels: ps.data.map(d=>d.name),
-        datasets: [{ data: ps.data.map(d=>d.value), backgroundColor: COLORS, borderWidth: 2 }]
+        labels: sorted.map(d=>d.name),
+        datasets: [{ data: sorted.map(d=>d.value), backgroundColor: sorted.map(d=>statusColor(d.name)), borderColor:'#fff', borderWidth: 3, hoverOffset: 4 }]
       },
       plugins: [pctLabelPlugin],
       options: {
         responsive: true, maintainAspectRatio: false,
-        cutout: '42%',
-        layout: { padding: { top: 14, left: 14, right: 14, bottom: 6 } },
+        cutout: '58%',
+        layout: { padding: 6 },
         plugins: {
-          legend: { position: 'bottom', labels: { font:{size:10}, boxWidth:12, padding:18 } },
+          legend: { display: false },
           tooltip: { callbacks: { label: c => ` ${c.label}: ${c.parsed} (${((c.parsed/c.dataset.data.reduce((a,b)=>a+b,0))*100).toFixed(0)}%)` } }
         }
       }
@@ -1832,21 +1912,24 @@ function buildBarChart(dd, canvasId, existingChart) {
   const datasets = allStatuses.map((s,i) => ({
     label: s,
     data: dd.labelStatus.map(item => item[s]||0),
-    backgroundColor: COLORS[i % COLORS.length],
+    backgroundColor: statusColor(s),
+    borderColor: '#fff', borderWidth: 1,
     stack: 'a'
   }));
   return new Chart(document.getElementById(canvasId).getContext('2d'), {
     type: 'bar',
     data: { labels: dd.labelStatus.map(i=>i.label), datasets },
+    plugins: [barLabelPlugin],
     options: {
       responsive: true, maintainAspectRatio: false,
+      layout: { padding: { top: 18 } },
       plugins: {
-        legend: { position: 'top', labels: { font:{size:11}, boxWidth:12 } },
+        legend: { position: 'top', labels: { font:{size:11}, boxWidth:12, usePointStyle:true, pointStyle:'circle' } },
         tooltip: { mode: 'index', intersect: false }
       },
       scales: {
         x: { stacked: true, ticks: { font:{size:10}, maxRotation:45, minRotation:30 }, grid:{display:false} },
-        y: { stacked: true, ticks: { font:{size:11} }, grid:{ color:'#EBECF0' } }
+        y: { stacked: true, ticks: { font:{size:11} }, grid:{ color:'#EEF0F3' } }
       }
     }
   });
