@@ -1051,6 +1051,12 @@
         <table id="priorityTable"></table>
       </div>
     </div>
+
+    <div style="margin:24px 0 8px;">
+      <button class="btn btn-primary" style="width:auto;padding:8px 20px;" onclick="showView('upload')">
+        <i data-lucide="arrow-left"></i> Back to Upload
+      </button>
+    </div>
   </div>
 </main>
 
@@ -1120,11 +1126,19 @@ function clearMessages() {
 }
 function showView(view) {
   document.getElementById('upload-view').style.display = view === 'upload' ? '' : 'none';
-  document.getElementById('dashboard-view').style.display = view === 'dashboard' ? '' : 'none';
-  if (view === 'dashboard' && dashboardData) {
-    renderDashboard(dashboardData);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  // #dashboard-view is display:none in CSS, so '' would keep it hidden -> must be 'block'
+  document.getElementById('dashboard-view').style.display = view === 'dashboard' ? 'block' : 'none';
+  if (view === 'dashboard') {
+    if (dashboardData) renderDashboard(dashboardData);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  } else {
+    // back on the upload page: re-fit the preview charts, then bring the preview into view
+    inlinePieCharts.forEach(c => c.resize());
+    if (inlineBarChart) inlineBarChart.resize();
+    const sec = document.getElementById('inlineDashboardSection');
+    if (sec && sec.style.display !== 'none') sec.scrollIntoView({ behavior: 'auto', block: 'start' });
   }
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 function setTab(mode) {
   syncMode = mode;
@@ -1735,6 +1749,43 @@ function addDashboardSheet(workbook, dd) {
 // ====================================================
 // SHARED CHART RENDER HELPER
 // ====================================================
+// Draws "NN%" (and the count) on every doughnut slice; tiny slices get their label just outside the ring.
+const pctLabelPlugin = {
+  id: 'pctLabels',
+  afterDatasetsDraw(chart) {
+    const meta = chart.getDatasetMeta(0);
+    const data = chart.data.datasets[0].data;
+    const total = data.reduce((a, b) => a + b, 0);
+    if (!total) return;
+    const ctx = chart.ctx;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    meta.data.forEach((arc, i) => {
+      const v = data[i];
+      if (!v || !arc || arc.hidden) return;
+      const pct = v / total * 100;
+      const txt = (pct < 1 ? pct.toFixed(1) : Math.round(pct)) + '%';
+      const mid = (arc.startAngle + arc.endAngle) / 2;
+      const big = pct >= 8;
+      const r = big ? (arc.innerRadius + arc.outerRadius) / 2 : arc.outerRadius + 9;
+      const x = arc.x + Math.cos(mid) * r, y = arc.y + Math.sin(mid) * r;
+      ctx.fillStyle = big ? '#fff' : '#172B4D';
+      ctx.font = 'bold ' + (big ? 12 : 11) + 'px sans-serif';
+      if (big) {
+        ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 3;
+        ctx.fillText(txt, x, y - 6);
+        ctx.font = '10px sans-serif';
+        ctx.fillText('(' + v + ')', x, y + 7);
+      } else {
+        ctx.shadowBlur = 0;
+        ctx.fillText(txt, x, y);
+      }
+    });
+    ctx.restore();
+  }
+};
+
 function buildPieCharts(dd, gridId, prefix, chartStore) {
   chartStore.forEach(c => c.destroy());
   chartStore.length = 0;
@@ -1760,10 +1811,13 @@ function buildPieCharts(dd, gridId, prefix, chartStore) {
         labels: ps.data.map(d=>d.name),
         datasets: [{ data: ps.data.map(d=>d.value), backgroundColor: COLORS, borderWidth: 2 }]
       },
+      plugins: [pctLabelPlugin],
       options: {
         responsive: true, maintainAspectRatio: false,
+        cutout: '42%',
+        layout: { padding: { top: 14, left: 14, right: 14, bottom: 6 } },
         plugins: {
-          legend: { position: 'bottom', labels: { font:{size:10}, boxWidth:12 } },
+          legend: { position: 'bottom', labels: { font:{size:10}, boxWidth:12, padding:18 } },
           tooltip: { callbacks: { label: c => ` ${c.label}: ${c.parsed} (${((c.parsed/c.dataset.data.reduce((a,b)=>a+b,0))*100).toFixed(0)}%)` } }
         }
       }
