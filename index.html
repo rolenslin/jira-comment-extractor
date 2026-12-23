@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Jira Spreadsheet Integrator v2.7</title>
+<title>Jira Spreadsheet Integrator v2.9</title>
 
 <!-- ExcelJS -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -411,7 +411,7 @@
 
 <!-- HEADER -->
 <header>
-  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;">v2.7</span>
+  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;">v2.9</span>
   <div class="header-right">
     <div class="avatar">RL</div>
   </div>
@@ -1063,7 +1063,7 @@
 </div>
 
 <footer>
-  <p>© 2026 Spreadsheet Mapper Pro • v2.7 • Built with Jira-style Precision • Runs entirely in your browser</p>
+  <p>© 2026 Spreadsheet Mapper Pro • v2.9 • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
 <script src="config.js"></script>
@@ -1096,9 +1096,22 @@ document.addEventListener('DOMContentLoaded', () => { lucide.createIcons(); });
 // ====================================================
 // UTILS
 // ====================================================
+// Step-by-step fix for Google's "origin_mismatch" (this page's address missing in the OAuth client)
+function originFixHtml() {
+  const o = escapeHtml(location.origin);
+  const cid = (document.getElementById('gdClientId')?.value || '').trim();
+  return '<div><strong>Google sign-in did not finish.</strong> If the Google window said <em>origin_mismatch</em>, this page\'s address is not allowed for your OAuth client. Fix it once:' +
+    '<ol style="margin:8px 0 0;padding-left:20px;line-height:1.8;">' +
+    '<li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" style="font-weight:700;">Google Cloud Console → APIs &amp; Services → Credentials</a> (use the Google project that owns your client ID).</li>' +
+    '<li>Under <em>OAuth 2.0 Client IDs</em>, click the client' + (cid ? ' whose ID starts with <code>' + escapeHtml(cid.slice(0, 14)) + '…</code>' : '') + '.</li>' +
+    '<li>In <em>Authorized JavaScript origins</em> click <strong>Add URI</strong> and paste <code>' + o + '</code> ' +
+    '<button type="button" onclick="navigator.clipboard&amp;&amp;navigator.clipboard.writeText(\'' + o + '\')" style="font-size:11px;padding:1px 8px;cursor:pointer;">Copy</button> — origin only: no path, no trailing slash. Click <strong>Save</strong>.</li>' +
+    '<li>Wait 1–5 minutes, reload this page (Ctrl+F5) and try again.</li></ol></div>';
+}
 function showError(msg) {
   const b = document.getElementById('errorBox');
-  document.getElementById('errorMsg').textContent = msg;
+  if (msg === 'ORIGIN_HELP') document.getElementById('errorMsg').innerHTML = originFixHtml();
+  else document.getElementById('errorMsg').textContent = msg;
   b.style.display = 'flex';
   document.getElementById('successBox').style.display = 'none';
 }
@@ -3748,6 +3761,15 @@ async function pickPushFile() {
   const btn = document.getElementById('pushPickBtn');
   btn.disabled = true;
   btn.innerHTML = '<div class="spinner spinner-blue"></div> Reading from Google Drive...';
+  let cancelBtn = document.getElementById('pushCancelAuth');
+  if (!cancelBtn) {
+    cancelBtn = document.createElement('button');
+    cancelBtn.id = 'pushCancelAuth'; cancelBtn.type = 'button'; cancelBtn.textContent = 'Cancel';
+    cancelBtn.style.cssText = 'margin-top:8px;background:none;border:1px solid var(--jira-border,#DFE1E6);border-radius:4px;padding:6px 14px;font-size:13px;font-weight:600;cursor:pointer;';
+    btn.insertAdjacentElement('afterend', cancelBtn);
+  }
+  cancelBtn.style.display = '';
+  cancelBtn.onclick = () => cancelDriveAuth('Cancelled.');
   try {
     await ensureDriveToken();
     setDriveStatus('Reading file…', 'busy');
@@ -3762,6 +3784,7 @@ async function pickPushFile() {
     showError(err.message);
     console.error(err);
   } finally {
+    if (cancelBtn) cancelBtn.style.display = 'none';
     btn.disabled = false;
     btn.innerHTML = '<i data-lucide="file-input"></i> <span id="pushPickLabel"></span>';
     setPushSource(pushSource);          // rewrites the label for the current source
@@ -4239,8 +4262,13 @@ function setDriveStatus(text, state) {
 }
 
 // ---- One-click OAuth: opens Google sign-in, returns an access token ----
+let gdPendingReject = null;
+function cancelDriveAuth(msg) {
+  if (gdPendingReject) { const r = gdPendingReject; gdPendingReject = null; r(new Error(msg || 'Google sign-in was cancelled.')); }
+}
 function requestDriveToken({ silent = false } = {}) {
   return new Promise((resolve, reject) => {
+    gdPendingReject = reject;
     const clientId = (document.getElementById('gdClientId').value || '').trim();
     if (!clientId) {
       reopenDriveSetup();
@@ -4255,11 +4283,16 @@ function requestDriveToken({ silent = false } = {}) {
       gdTokenClient = google.accounts.oauth2.initTokenClient({
         client_id: clientId,
         scope: DRIVE_SCOPE,
-        callback: () => {}   // replaced per request below
+        callback: () => {},   // replaced per request below
+        // sign-in popup closed / blocked / failed (e.g. Google's "origin_mismatch" page): do not hang, report it
+        error_callback: (e) => cancelDriveAuth(
+          e && e.type === 'popup_failed_to_open' ? 'The Google sign-in window was blocked. Allow pop-ups for this site and try again.'
+          : 'ORIGIN_HELP')
       });
       gdTokenClientId = clientId;
     }
     gdTokenClient.callback = (resp) => {
+      gdPendingReject = null;
       if (resp.error) {
         reject(new Error(
           resp.error === 'access_denied'
