@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netlist → Block Diagram（離線）</title>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Netlist → Block Diagram v1.0（離線）</title>
 <style>
 *{box-sizing:border-box}html,body{height:100%}body{margin:0;font:13px/1.45 -apple-system,"Segoe UI","Microsoft JhengHei",sans-serif;color:#1a202c;background:#fff;display:flex;flex-direction:column;overflow:hidden}
 .mut{color:#718096}.ok{color:#2f855a}.bad{color:#c53030}.warn{color:#b7791f}.error{color:#c53030}.info{color:#2b6cb0}
@@ -34,7 +34,7 @@ button{padding:3px 9px;margin:2px 0;cursor:pointer}
 <div id="mbOverlay" hidden><div id="mbBox"><div id="mbBody"></div><div id="mbFoot"><span id="mbMsg"></span><button id="mbClose">取消</button><button id="mbGo" class="pri">完成，回主畫面選擇匯流排</button></div></div></div>
 <div id="mbProg" hidden role="dialog" aria-label="多板繪圖進度"><div id="mbProgBox"><div class="mbHead"><i id="mbSpin"></i><b>多板繪圖中</b><span id="mbProgPct">0%</span></div><div id="mbProgBar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="mbProgFill"></div><div id="mbProgStripe"></div></div><div id="mbProgText"></div><div class="mbTail"><span id="mbProgTime" class="mut"></span><button id="mbProgCancel">取消</button></div></div></div>
 <div id="dsOverlay" hidden><div id="dsBar"><button id="dsBack">← 返回 Block Diagram</button><button id="dsReload">以目前的 Block Diagram 重新載入</button><b>Offline Diagram Studio</b><span id="dsNote"></span><span class="sp" style="flex:1"></span><span style="opacity:.75">Studio 內的編輯不會寫回 Block Diagram；請用 Studio 的檔案功能另存</span></div><div id="dsBody"></div></div>
-<div id="toolbar"><h1>Netlist → Block Diagram</h1>
+<div id="toolbar"><h1>Netlist → Block Diagram</h1><span id="appVer" data-noi18n="1" title="版本 / Version" style="font-size:12px;font-weight:600;color:#2b6cb0;border:1px solid #bee3f8;background:#ebf8ff;border-radius:9px;padding:1px 8px;white-space:nowrap">v1.0</span>
 <button id="btnImport" class="pri">匯入 Netlist</button><button id="btnGen" disabled class="pri">產生 Block Diagram</button><button id="btnMulti" class="pri" title="匯入多塊板子的網表，依指定的連接零件畫在同一頁">多板連接</button> <span id="viewSw" title="詳細：含串接／並接被動件、腳位名稱與完整 net 名稱；簡易：只畫方塊與匯流排拓樸（每條匯流排一條粗線＋標籤）"><label><input type="radio" name="viewMode" value="detail" checked> 詳細</label> <label><input type="radio" name="viewMode" value="simple"> 簡易拓樸</label></span> 
 <button id="btnDrawio" disabled>匯出 Draw.io</button><button id="btnVisio" disabled>匯出 Visio</button><button id="btnReset">重設專案</button><button id="btnStudio" disabled data-noi18n="1" class="pri" title="在內建的 Offline Diagram Studio 中編輯目前產生的 Block Diagram（所有分頁）/ Edit the generated diagram (all pages) in the built-in Offline Diagram Studio">Edit by Diagram Studio Tool</button>
 <span class="sp"></span><span id="srcinfo"></span><span id="status"></span><button id="langBtn" data-noi18n="1" title="Switch to English / 切換成英文">English</button><input type="file" id="files" multiple hidden></div>
