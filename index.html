@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Jira Spreadsheet Integrator v2.4</title>
+<title>Jira Spreadsheet Integrator v2.5</title>
 
 <!-- ExcelJS -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -412,7 +412,7 @@
 <!-- HEADER -->
 <header>
   <div class="header-logo"><i data-lucide="layout-dashboard"></i></div>
-  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v2.4</span>
+  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v2.5</span>
   <nav class="header-nav">
     <span>Projects</span>
     <span>Filters</span>
@@ -1023,6 +1023,7 @@
           <canvas id="inlineLabelBarChart"></canvas>
         </div>
       </div>
+      <div id="inlinePriBarGrid"></div>
 
       <!-- Inline Priority Table -->
       <div class="table-card">
@@ -1068,6 +1069,7 @@
         <canvas id="labelBarChart"></canvas>
       </div>
     </div>
+    <div id="priBarGrid"></div>
 
     <!-- Priority Table -->
     <div class="table-card">
@@ -1111,7 +1113,7 @@
 </div>
 
 <footer>
-  <p>© 2026 Spreadsheet Mapper Pro • v2.4 • Built with Jira-style Precision • Runs entirely in your browser</p>
+  <p>© 2026 Spreadsheet Mapper Pro • v2.5 • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
 <script src="config.js"></script>
@@ -2562,7 +2564,8 @@ async function processSpreadsheet() {
         allStatuses.forEach(s => { row[s] = counts[s] || 0; });
         return row;
       });
-      dashboardData = { priorityStatus: priorityStatusData, labelStatus: labelEntries, tableData, allStatuses, trend: dataSheet.trend || null };
+      const labelByPriority = {}; priorities.forEach(pr => { labelByPriority[pr] = labelEntriesForPriority(dataSheet.rows, priorityIdx, statusIdx, labelsIdx, pr); });
+      dashboardData = { priorityStatus: priorityStatusData, labelStatus: labelEntries, labelByPriority, tableData, allStatuses, trend: dataSheet.trend || null };
 
       // Add "New Updated" tab to Excel
       addDashboardSheet(excelWb, dashboardData);
@@ -2975,6 +2978,37 @@ function buildPieCharts(dd, gridId, prefix, chartStore) {
   });
 }
 
+// Label × Status counts (top 10 labels) of the rows of one Priority; empty Labels → Undefined
+function labelEntriesForPriority(rows, pIdx, sIdx, lIdx, pri) {
+  const lc = {};
+  rows.forEach(row => {
+    if (String(row[pIdx] || '').trim() !== pri) return;
+    const s = String(row[sIdx] || '').trim();
+    const l = (lIdx !== -1 ? String(row[lIdx] || '').trim() : '') || 'Undefined';
+    l.split(/[\s,]+/).filter(Boolean).forEach(lb => { lc[lb] = lc[lb] || {}; lc[lb][s] = (lc[lb][s] || 0) + 1; });
+  });
+  return Object.entries(lc).map(([label, ss]) => ({ label, ...ss, total: Object.values(ss).reduce((a, b) => a + b, 0) })).sort((a, b) => b.total - a.total).slice(0, 10);
+}
+
+// One "Labels & Status" stacked chart per Priority row of the Priority table
+function buildPriorityBarCharts(dd, gridId, prefix, store) {
+  store.forEach(c => c.destroy()); store.length = 0;
+  const grid = document.getElementById(gridId); if (!grid) return;
+  grid.innerHTML = '';
+  const by = dd.labelByPriority || {};
+  const pris = (dd.tableData || []).map(r => r.priority).filter(p => (by[p] || []).length);
+  pris.forEach((p, i) => {
+    const card = document.createElement('div');
+    card.className = 'table-card';
+    card.style.cssText = 'margin-bottom:24px;padding:20px;';
+    card.innerHTML = '<div style="font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px;margin-bottom:16px;">' +
+      '<span class="pri-badge" style="' + priBadgeStyle(p) + '">' + escHtml(p) + '</span> Issue Count by Labels &amp; Status (Top 10)</div>' +
+      '<div style="height:320px;position:relative;"><canvas id="' + prefix + '-' + i + '"></canvas></div>';
+    grid.appendChild(card);
+    store.push(buildBarChart({ labelStatus: by[p] }, prefix + '-' + i, null));
+  });
+}
+
 function buildBarChart(dd, canvasId, existingChart) {
   if (existingChart) existingChart.destroy();
   const allStatuses = [...new Set(dd.labelStatus.flatMap(i => Object.keys(i).filter(k=>k!=='label'&&k!=='total')))];
@@ -3147,6 +3181,7 @@ function buildPriorityTable(dd, tableId) {
 // ====================================================
 // RENDER INLINE DASHBOARD (stays on upload page)
 // ====================================================
+let inlinePriBars = [], currentPriBars = [];
 let inlinePieCharts = [];
 let inlineBarChart = null;
 
@@ -3157,6 +3192,7 @@ function renderInlineDashboard(dd) {
   buildPieCharts(dd, 'inlinePieChartGrid', 'ipie', inlinePieCharts);
   buildTrendCharts(dd, 'inlineTrendGrid', 'itrend', inlineTrendCharts);
   inlineBarChart = buildBarChart(dd, 'inlineLabelBarChart', null);
+  buildPriorityBarCharts(dd, 'inlinePriBarGrid', 'ipbar', inlinePriBars);
   buildPriorityTable(dd, 'inlinePriorityTable');
 }
 
@@ -3170,6 +3206,7 @@ function renderDashboard(dd) {
   buildPieCharts(dd, 'pieChartGrid', 'pie', currentPieCharts);
   buildTrendCharts(dd, 'trendGrid', 'trend', currentTrendCharts);
   currentBarChart = buildBarChart(dd, 'labelBarChart', null);
+  buildPriorityBarCharts(dd, 'priBarGrid', 'pbar', currentPriBars);
   buildPriorityTable(dd, 'priorityTable');
 }
 
@@ -5189,7 +5226,8 @@ async function startLocalSync(tabName) {
         const le=Object.entries(lc).map(([label,ss])=>({label,...ss,total:Object.values(ss).reduce((a,b)=>a+b,0)})).sort((a,b)=>b.total-a.total).slice(0,10);
 
         dashboardData={priorityStatus:priorities.map(p=>({priority:p,data:Object.entries(sc[p]||{}).map(([n,v])=>({name:n,value:v}))})),
-                       labelStatus:le,tableData:td,allStatuses:allS};
+                       labelStatus:le,tableData:td,allStatuses:allS,
+                       labelByPriority:Object.fromEntries(priorities.map(pr=>[pr,labelEntriesForPriority(dataSheet.rows,piIdx,siIdx,liIdx,pr)]))};
 
         // Build sheet XML rows
         const nuRows=[]; let nr=1;
