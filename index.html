@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Jira Spreadsheet Integrator v2.5</title>
+<title>Jira Spreadsheet Integrator v2.7</title>
 
 <!-- ExcelJS -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -411,15 +411,7 @@
 
 <!-- HEADER -->
 <header>
-  <div class="header-logo"><i data-lucide="layout-dashboard"></i></div>
-  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;margin-left:-8px;">v2.5</span>
-  <nav class="header-nav">
-    <span>Projects</span>
-    <span>Filters</span>
-    <span>Dashboards</span>
-    <span>Apps</span>
-    <button class="btn-create">Create</button>
-  </nav>
+  <span id="appVersionBadge" style="font-size:11px;font-weight:700;color:var(--jira-blue);background:var(--jira-blue-light);padding:2px 8px;border-radius:10px;">v2.7</span>
   <div class="header-right">
     <div class="avatar">RL</div>
   </div>
@@ -428,16 +420,7 @@
 <main>
   <!-- ============ UPLOAD VIEW ============ -->
   <div id="upload-view">
-    <!-- Breadcrumb -->
-    <div class="breadcrumb">
-      <span>Projects</span>
-      <i data-lucide="chevron-right"></i>
-      <span>Data Integration</span>
-      <i data-lucide="chevron-right"></i>
-      <span style="color:var(--jira-text)">DI-1024 Spreadsheet Mapper</span>
-    </div>
-
-    <h1 class="page-title">Spreadsheet Format Integration &amp; Mapping</h1>
+    <h1 class="page-title">Jira Issue List Integration &amp; Mapping</h1>
 
     <!-- Cloud Sync Guide -->
     <div class="guide-card">
@@ -451,16 +434,6 @@
         <li>Click <strong>Integrate &amp; Download</strong> to generate the merged file.</li>
         <li>To merge new issues into an existing master sheet, use <strong>Local File Sync</strong> for a file on this computer, or <strong>Google Drive Sync</strong> to update a file in Drive in place.</li>
       </ol>
-    </div>
-
-    <!-- Action Buttons (Share / More) -->
-    <div style="display:flex;gap:8px;margin-bottom:24px;">
-      <button onclick="void(0)" style="background:var(--jira-tag-bg);border:none;padding:6px 12px;border-radius:4px;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;">
-        <i data-lucide="share-2" style="width:14px;height:14px;"></i> Share
-      </button>
-      <button onclick="void(0)" style="background:var(--jira-tag-bg);border:none;padding:6px 12px;border-radius:4px;font-size:13px;font-weight:600;cursor:pointer;">
-        <i data-lucide="more-horizontal" style="width:14px;height:14px;display:inline;"></i>
-      </button>
     </div>
 
     <div class="grid-main">
@@ -955,29 +928,6 @@
 
       <!-- RIGHT COLUMN SIDEBAR -->
       <div style="display:flex;flex-direction:column;gap:16px;">
-        <div class="card">
-          <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--jira-text-muted);margin-bottom:16px;">Details</div>
-          <div class="detail-row">
-            <span class="detail-label">Assignee</span>
-            <span class="detail-val">
-              <span style="width:24px;height:24px;border-radius:50%;background:#FFFAE6;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#FF8B00;">AI</span>
-              Spreadsheet Bot
-            </span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-label">Reporter</span>
-            <span class="detail-val">You</span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-label">Priority</span>
-            <span class="detail-val" style="color:#FF5630;"><i data-lucide="chevron-up" style="width:14px;height:14px;"></i> High</span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-label">Status</span>
-            <span><span class="tag tag-blue">IN PROGRESS</span></span>
-          </div>
-        </div>
-
         <div style="background:var(--jira-purple-bg);border:1px solid #B3D4FF;border-radius:var(--radius);padding:20px;">
           <div style="display:flex;align-items:center;gap:8px;color:var(--jira-purple-text);font-weight:700;margin-bottom:8px;">
             <i data-lucide="lock" style="width:16px;height:16px;"></i>
@@ -1113,7 +1063,7 @@
 </div>
 
 <footer>
-  <p>© 2026 Spreadsheet Mapper Pro • v2.5 • Built with Jira-style Precision • Runs entirely in your browser</p>
+  <p>© 2026 Spreadsheet Mapper Pro • v2.7 • Built with Jira-style Precision • Runs entirely in your browser</p>
 </footer>
 
 <script src="config.js"></script>
